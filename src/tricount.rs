@@ -1,3 +1,6 @@
+// Inspired by tricount-downloader by MrNachoX
+// https://github.com/MrNachoX/tricount-downloader
+
 use anyhow::{Context, Result};
 use rsa::RsaPublicKey;
 use rsa::pkcs1::EncodeRsaPublicKey;
