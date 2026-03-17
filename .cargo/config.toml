@@ -1,0 +1,2 @@
+[env]
+CFLAGS = "-mavx512f -mvaes"
