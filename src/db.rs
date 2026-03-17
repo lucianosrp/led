@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS expenses (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 )";
 
+const ALIAS_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS aliases (
+    alias TEXT PRIMARY KEY NOT NULL,
+    names TEXT NOT NULL
+)";
+
 fn led_dir() -> Result<PathBuf> {
     let home = std::env::var("HOME").context("HOME not set")?;
     Ok(PathBuf::from(home).join(".led"))
@@ -69,6 +75,7 @@ pub async fn init() -> Result<(Database, Connection)> {
 
     let conn = db.connect()?;
     conn.execute(SCHEMA, ()).await?;
+    conn.execute(ALIAS_SCHEMA, ()).await?;
     crate::fx::init_fx_table(&conn).await?;
 
     Ok((db, conn))
@@ -279,4 +286,47 @@ pub async fn reindex(conn: &Connection) -> Result<u64> {
     )
     .await?;
     Ok(count)
+}
+
+// --- Aliases ---
+
+pub async fn set_alias(conn: &Connection, alias: &str, names: &[String]) -> Result<()> {
+    let names_str = names.join(" ");
+    conn.execute(
+        "INSERT OR REPLACE INTO aliases (alias, names) VALUES (?1, ?2)",
+        turso::params![alias.to_lowercase(), names_str],
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn remove_alias(conn: &Connection, alias: &str) -> Result<bool> {
+    let rows = conn
+        .execute(
+            "DELETE FROM aliases WHERE alias = ?1",
+            turso::params![alias.to_lowercase()],
+        )
+        .await?;
+    Ok(rows > 0)
+}
+
+pub async fn list_aliases(conn: &Connection) -> Result<Vec<(String, String)>> {
+    let mut rows = conn
+        .query("SELECT alias, names FROM aliases ORDER BY alias", ())
+        .await?;
+    let mut aliases = Vec::new();
+    while let Some(row) = rows.next().await? {
+        aliases.push((row.get::<String>(0)?, row.get::<String>(1)?));
+    }
+    Ok(aliases)
+}
+
+/// Load all aliases into a HashMap for expansion
+pub async fn load_aliases(conn: &Connection) -> Result<std::collections::HashMap<String, Vec<String>>> {
+    let aliases = list_aliases(conn).await?;
+    let mut map = std::collections::HashMap::new();
+    for (alias, names) in aliases {
+        map.insert(alias, names.split_whitespace().map(String::from).collect());
+    }
+    Ok(map)
 }

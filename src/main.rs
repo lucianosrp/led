@@ -91,6 +91,11 @@ enum Command {
         /// Tricount share link or key (e.g. tISWyMCgrIMgFuxudZ)
         key: String,
     },
+    /// Manage aliases: led alias a alice, led alias friends bob carol, led alias list, led alias rm a
+    Alias {
+        /// Action or alias name: "list", "rm", or alias to set
+        args: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -395,12 +400,52 @@ async fn main() -> Result<()> {
             }
             batch_import(&conn, &lines).await?;
         }
+        Some(Command::Alias { args }) => {
+            match args.first().map(|s| s.as_str()) {
+                Some("list") | None => {
+                    let aliases = db::list_aliases(&conn).await?;
+                    if aliases.is_empty() {
+                        println!("No aliases. Set one: led alias a alice");
+                    } else {
+                        for (alias, names) in &aliases {
+                            println!("  {} = {}", alias, names);
+                        }
+                    }
+                }
+                Some("rm") => {
+                    let alias = args.get(1).ok_or_else(|| anyhow::anyhow!("Usage: led alias rm <name>"))?;
+                    if db::remove_alias(&conn, alias).await? {
+                        println!("Removed alias \"{}\".", alias);
+                    } else {
+                        println!("No alias \"{}\".", alias);
+                    }
+                }
+                Some(alias) => {
+                    if args.len() < 2 {
+                        anyhow::bail!("Usage: led alias <short> <name...>\nExample: led alias a alice\nExample: led alias friends bob carol");
+                    }
+                    let names: Vec<String> = args[1..].iter().map(|s| s.to_lowercase()).collect();
+                    db::set_alias(&conn, alias, &names).await?;
+                    println!("{} = {}", alias.to_lowercase(), names.join(" "));
+                }
+            }
+        }
         None => {
             if cli.args.is_empty() {
                 Cli::parse_from(["led", "--help"]);
                 return Ok(());
             }
-            let exp = match expense::Expense::parse(&cli.args) {
+            // Expand aliases in args
+            let aliases = db::load_aliases(&conn).await?;
+            let mut expanded_args = Vec::new();
+            for arg in &cli.args {
+                if let Some(names) = aliases.get(&arg.to_lowercase()) {
+                    expanded_args.extend(names.clone());
+                } else {
+                    expanded_args.push(arg.clone());
+                }
+            }
+            let exp = match expense::Expense::parse(&expanded_args) {
                 Ok(exp) => exp,
                 Err(e) => {
                     eprintln!("Error: {}\n", e);
@@ -547,10 +592,20 @@ async fn batch_import(conn: &turso::Connection, lines: &[String]) -> Result<()> 
         return Ok(());
     }
 
+    let aliases = db::load_aliases(conn).await?;
+
     // Parse all lines first to catch errors before inserting anything
     let mut expenses = Vec::with_capacity(lines.len());
     for (i, line) in lines.iter().enumerate() {
-        let args: Vec<String> = shell_words(line);
+        let raw_args: Vec<String> = shell_words(line);
+        let mut args = Vec::new();
+        for arg in &raw_args {
+            if let Some(names) = aliases.get(&arg.to_lowercase()) {
+                args.extend(names.clone());
+            } else {
+                args.push(arg.clone());
+            }
+        }
         match expense::Expense::parse(&args) {
             Ok(exp) => expenses.push(exp),
             Err(e) => {

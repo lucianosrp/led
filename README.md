@@ -79,6 +79,36 @@ led alice bob 100 USD dinner 2026-06-01 10:00
 
 Optional `YYYY-MM-DD` and `HH:MM` at the end override the default timestamp (now).
 
+### Aliases
+
+Set short names for people or groups to speed up entry:
+
+**Person alias:**
+
+```
+led alias a alice
+led alias b bob
+```
+
+Now `led a b 100 HKD dinner` expands to `led alice bob 100 HKD dinner`.
+
+**Group alias:**
+
+```
+led alias friends bob carol dave
+```
+
+Now `led a friends 300 USD party` expands to `led alice bob carol dave 300 USD party` — a 4-way equal split.
+
+**List and remove aliases:**
+
+```
+led alias list
+led alias rm friends
+```
+
+Aliases are stored in the database and work everywhere — direct commands, imports, and batch files.
+
 ### Querying balances
 
 **Show all balances (who owes whom), per currency:**
@@ -117,6 +147,14 @@ led list
 led list --last 10
 ```
 
+**Show details of a single expense:**
+
+```
+led show 5
+```
+
+Displays payer, amount, date, and per-participant breakdown with share mode.
+
 **Search expenses:**
 
 ```
@@ -130,6 +168,28 @@ Searches by label, payer, or date.
 
 ```
 led undo
+```
+
+### Managing expenses
+
+**Remove an expense by ID:**
+
+```
+led rm 3
+```
+
+**Remove all expenses involving a person:**
+
+```
+led rm bob
+```
+
+Removes every expense where bob is the payer or a participant.
+
+**Re-index IDs to be sequential after deletions:**
+
+```
+led reidx
 ```
 
 ### Currency exchange rates
@@ -175,20 +235,6 @@ led status
 
 Shows a comprehensive summary: expense count, date range, participants, per-currency totals, top spenders, outstanding balances, and FX data.
 
-### Managing expenses
-
-**Remove an expense by ID:**
-
-```
-led rm 3
-```
-
-**Re-index IDs to be sequential after deletions:**
-
-```
-led reidx
-```
-
 ### Exporting data
 
 ```
@@ -218,7 +264,7 @@ Or from stdin:
 led import -
 ```
 
-Lines starting with `#` are treated as comments. Example file:
+Lines starting with `#` are treated as comments. Aliases are expanded during import. Example file:
 
 ```
 # Trip expenses
@@ -231,12 +277,13 @@ carol alice:50 bob 300 USD groceries 2026-01-15
 ### Flags
 
 - `-y` — Skip confirmation prompt and execute immediately.
+- `-n` / `--dry-run` — Preview what would happen without making changes.
 
 By default, every command shows a summary of what will happen and asks for confirmation before writing to the database.
 
 ## Storage
 
-All expenses and cached FX rates are stored locally in an encrypted SQLite database at `~/.led/ledger.db`, powered by [Turso](https://github.com/tursodatabase/turso) (libSQL fork) with AES-256-GCM encryption at rest.
+All expenses, aliases, and cached FX rates are stored locally in an encrypted SQLite database at `~/.led/ledger.db`, powered by [Turso](https://github.com/tursodatabase/turso) (libSQL fork) with AES-256-GCM encryption at rest.
 
 On first run, LED generates an encryption key and stores it at `~/.led/key`. Keep this file safe — if you lose it, your ledger is unrecoverable.
 
