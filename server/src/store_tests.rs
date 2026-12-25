@@ -8,7 +8,7 @@ fn table() -> Table {
 }
 
 fn store() -> Store {
-    let fx = Fx::new(Connection::open_in_memory().unwrap(), Box::new(|_| Ok(table()))).unwrap();
+    let fx = Fx::new(Connection::open_in_memory().unwrap(), Box::new(|_: &str| Ok(table()))).unwrap();
     Store::new(Connection::open_in_memory().unwrap(), fx).unwrap()
 }
 
@@ -222,7 +222,7 @@ fn a_rate_that_was_missing_is_filled_in_later() {
     let on = up.clone();
     let fx = Fx::new(
         Connection::open_in_memory().unwrap(),
-        Box::new(move |day| {
+        Box::new(move |day: &str| {
             let mut t = table();
             if day == "2026-01-05" {
                 anyhow::ensure!(on.load(Ordering::SeqCst), "down");

@@ -10,6 +10,8 @@ Shared expenses for friends, like Tricount, on your own server. One small progra
 - **Exact.** Money is counted in whole cents, and every expense adds up to its total.
 - **Any split.** Equally, by shares (67.75 and 32.25 is fine), by amount, or the group's usual split.
 - **Settle up** in the fewest payments. Export to CSV.
+- **Comes from Tricount.** Paste a Tricount's share link and all of it is here, to the cent. It is read again every few
+  hours, so nobody has to switch on the same day.
 
 ## Run it
 
@@ -52,7 +54,18 @@ and working offline need HTTPS.
 - Everyone in a group can change anything in it, as in Tricount. Every version of an expense is kept in the `history` table.
 - When the last person leaves a group, it is deleted for good.
 
-The page loads nothing from other sites. The server asks Frankfurter for a day's rates and sends it nothing but the date.
+The page loads nothing from other sites. The server asks Frankfurter for rates and sends it nothing but days and
+currency codes.
+
+## From Tricount
+
+"Bring a Tricount here" reads it the way Tricount's own app does, since there is no public API. It only reads: nothing is
+ever changed there. Entries keep Tricount's own totals and parts. One that Tricount counts in another currency than its
+own (some tools write those) is converted at that day's rate.
+
+While the group stays connected, an entry added, changed or deleted in Tricount follows here; what you add here stays
+here. If Tricount turns the reader away (it does that to old versions of its app), the group says since when, and
+`LED_TRICOUNT_AGENT` sets the User-Agent of a newer one. "Stop reading it" in the group's settings ends the connection.
 
 ## Working on it
 

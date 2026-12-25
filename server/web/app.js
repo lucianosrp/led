@@ -102,7 +102,8 @@ function face(e) {
   const own = e.title.match(/^\p{Extended_Pictographic}/u);
   return own ? own[0] : EMOJI.find(([r]) => r.test(e.title))?.[1] || (e.kind === "income" ? "💰" : "💳");
 }
-const groupFace = g => g.emoji || (/flat|home|house|casa|apartment/i.test(g.name) ? "🏠" : /trip|travel|holiday|weekend|japan|italy|bali|thai|20\d\d/i.test(g.name) ? "✈️" : /couple|love|us\b/i.test(g.name) ? "💛" : "👥");
+const ownFace = g => g.name.match(/\p{Extended_Pictographic}/u)?.[0];
+const groupFace = g => g.emoji || ownFace(g) || (/flat|home|house|casa|apartment/i.test(g.name) ? "🏠" : /trip|travel|holiday|weekend|japan|italy|bali|thai|20\d\d/i.test(g.name) ? "✈️" : /couple|love|us\b/i.test(g.name) ? "💛" : "👥");
 
 // ---- sums --------------------------------------------------------------------
 const name = (g, m) => g.members.find(x => x.id === m)?.name || "Someone";
@@ -143,6 +144,7 @@ function local(o) {
     if (m) m.name = o.name; else g.members.push({ id: o.member, name: o.name });
   } else if (o.op === "del_member") g.members.find(m => m.id === o.member).gone = true;
   else if (o.op === "sit") g.me = o.member;
+  else if (o.op === "stop_tricount") g.tricount = null;
   else if (o.op === "leave") delete S.groups[o.group];
   else if (o.op === "del_entry") delete g.entries[o.entry];
   else if (o.op === "put_entry") {
@@ -156,11 +158,11 @@ function change(...ops) {
   draw();
   sync();
 }
-async function api(path, body) {
+async function api(path, body, wait) {
   const head = { Accept: "application/json" };
   if (S.key) head.Authorization = "Bearer " + S.key;
   if (body) head["Content-Type"] = "application/json";
-  const r = await fetch(path, { method: body ? "POST" : "GET", headers: head, body: body && JSON.stringify(body), signal: AbortSignal.timeout?.(20000) });
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: head, body: body && JSON.stringify(body), signal: AbortSignal.timeout?.(wait || 20000) });
   const v = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(v.error || "The server had a problem"), { status: r.status });
   return v;
@@ -281,7 +283,7 @@ function homePage(open) {
         return h("button.row" + (open === g ? ".here" : ""), { onclick: () => { shown = 120; find = ""; to(g); } }, h("span.face", {}, groupFace(g)),
           h("span.grow", {}, h("div.t.cut", {}, g.name), h("div.small.mute.cut", {}, here(g).map(m => m.id === g.me ? "You" : m.name).join(", "))),
           h("span.r", {}, h("b.num." + tone(v), {}, v ? signed(v, g.currency) : "settled")));
-      })) : h("div.empty", {}, h("img", { src: "/icon-192.png", alt: "" }), h("h2", {}, "No groups yet"), h("p", {}, "Make one for your flat, a trip or a dinner, then send its link to the others.")),
+      })) : h("div.empty", {}, h("img", { src: "/icon-192.png", alt: "" }), h("h2", {}, "No groups yet"), h("p", {}, "Make one for your flat, a trip or a dinner, then send its link to the others."), h("button.link", { onclick: tricountSheet }, "Bring a Tricount here")),
       installHint())),
     h("div.add", {}, h("button.go", { onclick: () => newGroup() }, svgIn("plus"), "New group")));
 }
@@ -293,10 +295,10 @@ function groupPage(g, tab) {
   const all = list(g);
   return h("div", {},
     h("header.top" + side(mine), {}, h("div.in", {},
-      h("div.bar", {}, icon("back", "All groups", () => to()), h("h1.cut", {}, groupFace(g) + " " + g.name), icon("share", "Invite", () => shareSheet(g)), icon("more", "Group settings", () => groupSheet(g))),
+      h("div.bar", {}, icon("back", "All groups", () => to()), h("h1.cut", {}, (!g.emoji && ownFace(g) ? "" : groupFace(g) + " ") + g.name), icon("share", "Invite", () => shareSheet(g)), icon("more", "Group settings", () => groupSheet(g))),
       h("div.hero", {}, h("span", {}, mine > 0 ? "You get back" : mine < 0 ? "You owe" : all.length ? "You're settled" : "Nothing yet"), big(mine, g.currency)),
       my.length > 0 && h("div.who", {}, my.slice(0, 3).map(p => h("span", {}, mine > 0 ? `from ${name(g, p.from)} ${money(p.amount, g.currency)}` : `to ${name(g, p.to)} ${money(p.amount, g.currency)}`)), my.length > 3 && h("span", {}, `and ${my.length - 3} more`)))),
-    h("div.page", {}, h("div.in", {}, status(),
+    h("div.page", {}, h("div.in", {}, status(), g.tricount?.why && h("div.state", {}, `Tricount can't be read since ${dayName(iso(new Date(g.tricount.read * 1000)))}. New expenses there are missing here.`),
       h("div.seg", { role: "group" }, h("button", { "aria-pressed": String(tab === "e"), onclick: () => to(g) }, "Expenses"), h("button", { "aria-pressed": String(tab === "b"), onclick: () => to(g, "b") }, "Balances")),
       tab === "b" ? balances(g, net, plan) : expenses(g, all))),
     h("div.add", {}, h("button.go", { onclick: () => entrySheet(g) }, svgIn("plus"), "Add expense")));
@@ -467,7 +469,7 @@ function entrySheet(g, e, start) {
   }
   const body = sheet(e ? (e.kind === "payment" ? "Payment" : title(e)) : "Add to " + g.name, seg, h("div.money", {}, ccy, amount), rate,
     h("div.card", {}, h("div.field.left", {}, emoji, what), h("div.field", {}, h("span", {}, "Date"), date)), payer, forWho,
-    e && h("div", {}, h("p.note", {}, `Added by ${you(g, e.added_by)}` + (e.changed_by ? `, changed by ${you(g, e.changed_by)}` : "") + "."), h("button.link.bad", { type: "button", onclick: () => { change({ op: "del_entry", group: g.id, entry: e.id }); shut(); toast("Deleted", "Undo", () => change({ op: "put_entry", group: g.id, entry: draft(e) })); } }, "Delete")),
+    e && h("div", {}, h("p.note", {}, (/^t[0-9a-f]{32}$/.test(e.id) ? "From Tricount" : `Added by ${you(g, e.added_by)}`) + (e.changed_by ? `, changed by ${you(g, e.changed_by)}` : "") + "."), h("button.link.bad", { type: "button", onclick: () => { change({ op: "del_entry", group: g.id, entry: e.id }); shut(); toast("Deleted", "Undo", () => change({ op: "put_entry", group: g.id, entry: draft(e) })); } }, "Delete")),
     why, h("div.save", {}, save));
   show(true);
   body.onsubmit = x => {
@@ -502,8 +504,9 @@ function newGroup() {
   const line = () => h("div.field.left", {}, h("input", { placeholder: "Name", maxlength: 40, "aria-label": "Another person", autocapitalize: "words", oninput: x => { if (x.target.value && x.target.parentNode === others.lastChild) others.append(line()); } }));
   others.append(line());
   sheet("New group", h("div.card", {}, h("div.field.left", {}, nm), h("div.field", {}, h("span", {}, "Currency"), pick(ccy, [ccy], v => { ccy = v; })), h("div.field", {}, h("span", {}, "Your name"), mine)),
-    h("div.lab", {}, "Who else?"), others, h("p.note", {}, "You can also skip this: people add themselves with the link."), why, h("div.save", {}, h("button.go.wide", { type: "submit" }, "Make the group"))).onsubmit = x => {
+    h("div.lab", {}, "Who else?"), others, h("p.note", {}, "You can also skip this: people add themselves with the link."), h("button.link", { type: "button", onclick: () => { onshut = () => tricountSheet(); shut(); } }, "Bring a Tricount here"), why, h("div.save", {}, h("button.go.wide", { type: "submit" }, "Make the group"))).onsubmit = x => {
     x.preventDefault();
+    if (/tricount\.com\//.test(nm.value)) { const l = nm.value; onshut = () => tricountSheet(l); return shut(); }
     if (!nm.value.trim()) { nm.focus(); why.textContent = "Give the group a name"; return; }
     if (!mine.value.trim()) { mine.focus(); why.textContent = "Say your name"; return; }
     const me = id(), g = id();
@@ -514,6 +517,40 @@ function newGroup() {
     shut();
   };
   nm.focus();
+}
+
+// A Tricount, by its share link: see what it is, say who you are, done.
+function tricountSheet(start) {
+  const paste = h("input", { placeholder: "https://tricount.com/t…", "aria-label": "Tricount link", inputmode: "url", autocapitalize: "off", autocomplete: "off", value: typeof start === "string" ? start : "" });
+  const why = h("div.why", { role: "alert" }), found = h("div"), go = h("button.go.wide", { type: "submit" }, "Read it");
+  let working = false;
+  const ask = async (label, body, then) => {
+    if (working) return;
+    working = go.disabled = true;
+    why.textContent = "";
+    const was = go.textContent;
+    go.textContent = label;
+    try { then(await api("/api/tricount", body, 60000)); } catch (e) { why.textContent = e.status ? e.message : "No answer. Check your connection and try again."; }
+    working = go.disabled = false;
+    if (go.textContent === label) go.textContent = was;
+  };
+  const take = (t, me) => ask("Bringing it here…", { link: paste.value, group: t.group, me }, async () => {
+    await sync();
+    onshut = () => to(S.groups[t.group]);
+    shut();
+    toast(`${t.entries} expenses are here`);
+  });
+  sheet("Bring a Tricount", h("p.note", {}, "In Tricount, open it, tap Share and copy the link. Every expense comes along, and Tricount itself isn't changed."), h("div.card", {}, h("div.field.left", {}, paste)), found, why, h("div.save", {}, go)).onsubmit = x => {
+    x.preventDefault();
+    if (!paste.value.trim()) return paste.focus();
+    ask("Reading…", { link: paste.value }, t => {
+      t.group = id();
+      go.parentNode.remove();
+      found.replaceChildren(h("h2", {}, `${t.title} · ${t.entries} expenses in ${t.currency}`), h("div.lab", {}, "Which one are you?"),
+        h("div.card", {}, t.people.map((p, i) => h("button.row", { type: "button", onclick: () => { found.lastChild.className = "card busy"; take(t, p.id).then(() => { found.lastChild.className = "card"; }); } }, h("span.dot", { bg: COLORS[i % COLORS.length] }, [...p.name][0]?.toUpperCase() || "?"), h("span.grow.t.cut", {}, p.name)))));
+    });
+  };
+  if (!paste.value) paste.focus();
 }
 
 const link = g => location.origin + "/g/" + g.token;
@@ -551,6 +588,19 @@ function groupSheet(g) {
   showUsual();
   sheet("Settings", h("div.card", {}, h("div.field.left", {}, nm), h("div.field", {}, h("span", {}, "Emoji"), em), h("div.field", {}, h("span", {}, "Currency"), pick(ccy, [ccy], v => { ccy = v; why.textContent = v !== g.currency ? "Everything is converted again, each expense at its own day's rate." : ""; }))),
     h("div.lab", {}, "People"), box, h("div.lab", {}, "New expenses are split"), usual, h("p.note", {}, own ? "For example 60 and 40, or 2 and 1." : ""),
+    g.tricount && [h("div.lab", {}, "Tricount"), h("p.note", {}, g.tricount.why ? g.tricount.why : "New expenses there show up here within a few hours. What you add here isn't sent there."),
+      h("div", {}, h("button.link", { type: "button", onclick: async x => {
+        const b = x.target;
+        if (b.disabled) return;
+        b.disabled = true;
+        b.textContent = "Reading…";
+        try {
+          const c = await api("/api/tricount", { group: g.id }, 60000), n = c.added + c.changed + c.removed;
+          b.textContent = n ? `${n} ${n === 1 ? "change" : "changes"} came in` : "Nothing new there";
+          sync();
+        } catch (e) { b.textContent = "Try again"; toast(e.status ? e.message : "No answer. Check your connection."); }
+        b.disabled = false;
+      } }, "Read it now"), h("button.link", { type: "button", onclick: x => { if (sure(x.target, "Tap again: led is then on its own")) { change({ op: "stop_tricount", group: g.id }); shut(); } } }, "Stop reading it"))],
     h("div", {}, h("button.link", { type: "button", onclick: () => csv(g) }, "Export as CSV"), h("button.link.bad", { type: "button", onclick: x => { if (sure(x.target, "Tap again to leave")) { onshut = () => to(); change({ op: "leave", group: g.id }); shut(); } } }, "Leave the group")),
     why, h("div.save", {}, h("button.go.wide", { type: "submit" }, "Save"))).onsubmit = x => {
     x.preventDefault();

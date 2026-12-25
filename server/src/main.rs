@@ -3,9 +3,11 @@
 
 mod fx;
 mod http;
+mod mirror;
 mod money;
 mod page;
 mod store;
+mod tricount;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -54,7 +56,10 @@ fn run() -> Result<()> {
     let path = data.join("led.db");
     let store = store::Store::new(store::open(&path)?, fx::Fx::new(store::open(&path)?, fx::frankfurter())?)?;
     match cmd.as_str() {
-        "serve" => http::serve(http::App { store, page: page::Page::new(), proxy, visits: Mutex::default() }, &bind),
+        "serve" => {
+            let tricount = Box::new(tricount::Tricount::new());
+            http::serve(http::App { store, page: page::Page::new(), proxy, visits: Mutex::default(), looked: Mutex::default(), tricount }, &bind)
+        }
         "invite" => {
             let (key, _) = store.new_person(&word.context("say a name")?)?;
             println!("{}/u/{key}", url.trim_end_matches('/'));

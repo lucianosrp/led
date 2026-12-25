@@ -2,7 +2,7 @@
 //! currencies, no key). A day's table is kept for good; today's is refreshed a
 //! few times a day. Only a date ever leaves this server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,15 +15,31 @@ use crate::store::{now, today};
 /// How many of each currency one euro buys.
 pub type Table = BTreeMap<String, f64>;
 
-/// Asks a source for a day's table. Tests give their own.
-pub type Source = Box<dyn Fn(&str) -> Result<Table> + Send + Sync>;
+/// Where rates come from. Tests give a function of the day.
+pub trait Source: Send + Sync {
+    fn day(&self, day: &str) -> Result<Table>;
+    /// Many days at once, for these currencies only.
+    fn span(&self, _from: &str, _to: &str, _ccys: &BTreeSet<String>) -> Result<BTreeMap<String, Table>> {
+        Ok(BTreeMap::new())
+    }
+}
+
+impl<F: Fn(&str) -> Result<Table> + Send + Sync> Source for F {
+    fn day(&self, day: &str) -> Result<Table> {
+        self(day)
+    }
+}
 
 const FRESH: i64 = 4 * 3600;
+/// More missing days than this are asked for in one go.
+const MANY: usize = 12;
 
 pub struct Fx {
     db: Mutex<Connection>,
-    source: Source,
+    source: Box<dyn Source>,
     seen: Mutex<BTreeMap<String, Arc<Table>>>,
+    /// days asked for in one go: only the currencies that were needed, so not stored
+    part: Mutex<BTreeMap<String, Table>>,
 }
 
 /// A rate, and whether it is that day's own ("day") or the closest we have ("near").
@@ -34,9 +50,9 @@ pub struct Rate {
 }
 
 impl Fx {
-    pub fn new(db: Connection, source: Source) -> Result<Self> {
+    pub fn new(db: Connection, source: Box<dyn Source>) -> Result<Self> {
         db.execute_batch("CREATE TABLE IF NOT EXISTS rates(day TEXT PRIMARY KEY, at INTEGER NOT NULL, doc TEXT NOT NULL);")?;
-        Ok(Self { db: Mutex::new(db), source, seen: Mutex::default() })
+        Ok(Self { db: Mutex::new(db), source, seen: Mutex::default(), part: Mutex::default() })
     }
 
     fn stored(&self, day: &str) -> Option<(i64, Table)> {
@@ -62,7 +78,7 @@ impl Fx {
         let table = if good {
             stored.map(|s| s.1)
         } else {
-            match (self.source)(day) {
+            match self.source.day(day) {
                 Ok(t) if !t.is_empty() => {
                     let doc = serde_json::to_string(&t).ok()?;
                     let db = self.db.lock().unwrap();
@@ -85,6 +101,27 @@ impl Fx {
             seen.insert(day.to_string(), table.clone());
         }
         Some(table)
+    }
+
+    /// Have the rates between these currencies for all these days: a ledger of
+    /// some years is one request, not one a day.
+    pub fn tables(&self, days: &BTreeSet<String>, ccys: &BTreeSet<String>) {
+        let today = today();
+        let missing: Vec<&String> = days.iter().filter(|d| **d < today && self.stored(d).is_none()).collect();
+        if missing.len() > MANY {
+            match self.source.span(missing[0], missing[missing.len() - 1], ccys) {
+                Ok(t) if !t.is_empty() => {
+                    *self.part.lock().unwrap() = t;
+                    self.table(&today);
+                    return;
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("[rates] {} days: {e:#}", missing.len()),
+            }
+        }
+        for day in days {
+            self.table(day);
+        }
     }
 
     /// The stored table closest to a day.
@@ -110,6 +147,9 @@ impl Fx {
         if let Some(rate) = self.stored(day).and_then(|(_, t)| cross(&t)) {
             return Some(Rate { rate, src: "day" });
         }
+        if let Some(rate) = self.part.lock().unwrap().get(day).and_then(cross) {
+            return Some(Rate { rate, src: "day" });
+        }
         self.nearest(day).and_then(|t| cross(&t)).map(|rate| Rate { rate, src: "near" })
     }
 
@@ -119,24 +159,42 @@ impl Fx {
     }
 }
 
-/// Frankfurter's day table.
-pub fn frankfurter() -> Source {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).build().into();
-    Box::new(move |day| {
+/// Frankfurter: central banks' rates, no key.
+pub struct Frankfurter(ureq::Agent);
+
+pub fn frankfurter() -> Box<dyn Source> {
+    Box::new(Frankfurter(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into()))
+}
+
+impl Frankfurter {
+    fn ask(&self, query: &str) -> Result<BTreeMap<String, Table>> {
         #[derive(Deserialize)]
         struct Row {
+            date: String,
             quote: String,
             rate: f64,
         }
-        let url = format!("https://api.frankfurter.dev/v2/rates?base=EUR&date={day}");
-        let text = agent.get(&url).call().context("asking for rates")?.body_mut().read_to_string()?;
+        let url = format!("https://api.frankfurter.dev/v2/rates?base=EUR&{query}");
+        let text = self.0.get(&url).call().context("asking for rates")?.body_mut().with_config().limit(32 << 20).read_to_string()?;
         let rows: Vec<Row> = serde_json::from_str(&text).context("reading rates")?;
-        let mut t: Table = rows.into_iter().filter(|r| r.quote.len() == 3 && r.rate > 0.0).map(|r| (r.quote, r.rate)).collect();
-        if !t.is_empty() {
-            t.insert("EUR".into(), 1.0);
+        let mut out: BTreeMap<String, Table> = BTreeMap::new();
+        for r in rows.into_iter().filter(|r| r.quote.len() == 3 && r.rate > 0.0) {
+            out.entry(r.date).or_insert_with(|| [("EUR".into(), 1.0)].into()).insert(r.quote, r.rate);
         }
-        Ok(t)
-    })
+        Ok(out)
+    }
+}
+
+impl Source for Frankfurter {
+    fn day(&self, day: &str) -> Result<Table> {
+        // each currency's own latest day may differ, so all of them count
+        Ok(self.ask(&format!("date={day}"))?.into_values().flatten().collect())
+    }
+
+    fn span(&self, from: &str, to: &str, ccys: &BTreeSet<String>) -> Result<BTreeMap<String, Table>> {
+        let quotes: Vec<&str> = ccys.iter().map(String::as_str).filter(|c| *c != "EUR").collect();
+        self.ask(&format!("from={from}&to={to}&quotes={}", quotes.join(",")))
+    }
 }
 
 #[cfg(test)]
@@ -149,7 +207,7 @@ mod tests {
         static ASKED: AtomicUsize = AtomicUsize::new(0);
         let fx = Fx::new(
             Connection::open_in_memory().unwrap(),
-            Box::new(|day| {
+            Box::new(|day: &str| {
                 ASKED.fetch_add(1, Ordering::SeqCst);
                 anyhow::ensure!(day == "2026-01-05", "down");
                 Ok([("EUR".into(), 1.0), ("HKD".into(), 8.0), ("JPY".into(), 160.0)].into())
@@ -165,5 +223,25 @@ mod tests {
         assert!(fx.table("2026-01-09").is_none());
         assert_eq!(fx.rate("JPY", "HKD", "2026-01-09").unwrap(), Rate { rate: 0.05, src: "near" });
         assert_eq!(fx.rate("XXX", "HKD", "2026-01-05"), None);
+    }
+
+    #[test]
+    fn years_of_days_are_one_request() {
+        struct Many(AtomicUsize);
+        impl Source for &'static Many {
+            fn day(&self, _: &str) -> Result<Table> {
+                anyhow::bail!("one at a time")
+            }
+            fn span(&self, from: &str, to: &str, ccys: &BTreeSet<String>) -> Result<BTreeMap<String, Table>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                assert_eq!((from, to, ccys.len()), ("2025-01-01", "2025-01-28", 2));
+                Ok((1..=28).map(|d| (format!("2025-01-{d:02}"), [("GBP".into(), 0.5), ("HKD".into(), f64::from(d))].into())).collect())
+            }
+        }
+        static MANY: Many = Many(AtomicUsize::new(0));
+        let fx = Fx::new(Connection::open_in_memory().unwrap(), Box::new(&MANY)).unwrap();
+        fx.tables(&(1..=28).map(|d| format!("2025-01-{d:02}")).collect(), &["GBP".to_string(), "HKD".to_string()].into());
+        assert_eq!(fx.rate("GBP", "HKD", "2025-01-10").unwrap(), Rate { rate: 20.0, src: "day" });
+        assert_eq!(MANY.0.load(Ordering::SeqCst), 1);
     }
 }

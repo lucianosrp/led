@@ -7,6 +7,8 @@
 //! POST /api/join                   take a seat: {link, member | name}
 //! POST /api/sync                   {since: {group: rev}, ops: [...]} -> what changed
 //! GET  /api/rates                  the latest rates, for previews
+//! POST /api/tricount               {link}: what is in it; {link, group, me}: make a group
+//!                                  of it; {group}: read that group's again, now
 //!
 //! Who is asking: `Authorization: Bearer {key}`, or the cookie set with it.
 
@@ -21,7 +23,8 @@ use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::page::{self, Page};
-use crate::store::{Me, Op, Store};
+use crate::store::{Me, Op, Refused, Store};
+use crate::tricount::{self, Book};
 
 const WORKERS: usize = 8;
 const MAX_BODY: u64 = 1024 * 1024;
@@ -34,6 +37,9 @@ pub struct App {
     /// behind a proxy that says who the visitor is (CF-Connecting-IP)
     pub proxy: bool,
     pub visits: Mutex<HashMap<String, (f64, Instant)>>,
+    pub tricount: Box<dyn tricount::Source>,
+    /// the last one looked at, until a group is made of it
+    pub looked: Mutex<Option<(String, Book)>>,
 }
 
 pub struct Reply {
@@ -88,6 +94,13 @@ struct Join {
     link: String,
     member: Option<String>,
     name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Bring {
+    link: Option<String>,
+    group: Option<String>,
+    me: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -163,6 +176,11 @@ impl App {
                 Some(me) => self.sync(a, &me),
                 None => Reply::error(401, "Open your link again"),
             },
+            (true, "/api/tricount") => match me {
+                Some(_) if !self.allow(&a.visitor, 20.0) => Reply::error(429, "Too many requests. Wait a moment."),
+                Some(me) => self.bring(a, &me).unwrap_or_else(|e| Reply::error(409, &e.0)),
+                None => Reply::error(401, "Open your link again"),
+            },
             (false, "/api/rates") => match (me, self.store.fx.latest()) {
                 (None, _) => Reply::error(401, "Open your link again"),
                 (_, None) => Reply::error(503, "No rates yet"),
@@ -196,6 +214,44 @@ impl App {
         }
     }
 
+    fn book(&self, key: &str) -> Result<Book, Refused> {
+        self.tricount.read(key).and_then(|v| tricount::book(&v)).map_err(|e| {
+            eprintln!("[tricount] {e:#}");
+            Refused(format!("Tricount couldn't be read. {e}"))
+        })
+    }
+
+    fn bring(&self, a: &Ask, me: &Me) -> Result<Reply, Refused> {
+        let Ok(q) = serde_json::from_slice::<Bring>(&a.body) else { return Ok(Reply::error(400, "That request couldn't be read")) };
+        let changed = |c: crate::mirror::Changed| json!({"added": c.added, "changed": c.changed, "removed": c.removed});
+        let Some(link) = q.link else {
+            let group = q.group.unwrap_or_default();
+            let key = self.store.tricount_of(me, &group)?;
+            return Ok(Reply::json(&changed(self.read_again(&group, &key)?)));
+        };
+        let key = tricount::key(&link).ok_or_else(|| Refused("That isn't a Tricount link. It looks like tricount.com/t…".into()))?;
+        let kept = self.looked.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|(k, _)| *k == key).map(|x| x.1);
+        let book = match kept {
+            Some(b) => b,
+            None => self.book(&key)?,
+        };
+        if let (Some(group), Some(mine)) = (q.group, q.me) {
+            let done = self.store.adopt(me, &group, &key, &mine, &book)?;
+            return Ok(Reply::json(&changed(done)));
+        }
+        let people: Vec<Value> = book.people.iter().map(|(id, name)| json!({"id": id, "name": name})).collect();
+        let about = json!({"title": book.title, "currency": book.currency, "people": people, "entries": book.lines.len()});
+        *self.looked.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, book));
+        Ok(Reply::json(&about))
+    }
+
+    /// Read a group's Tricount and bring the group in line with it.
+    fn read_again(&self, group: &str, key: &str) -> Result<crate::mirror::Changed, Refused> {
+        let done = self.book(key).and_then(|b| self.store.mirror(group, &b));
+        self.store.read_tricount(group, done.as_ref().err().map(|e| e.0.as_str()))?;
+        done
+    }
+
     /// Do what the device asks, in order, then tell it what changed. One thing
     /// refused doesn't stop the rest: the device is told and drops it.
     fn sync(&self, a: &Ask, me: &Me) -> Reply {
@@ -213,6 +269,7 @@ impl App {
                 refused.push(json!({"i": i, "why": why}));
             }
         }
+        self.store.want_tricounts(me.id);
         let key = a.key.clone().unwrap_or_default();
         let name = self.store.person(&key).map_or_else(|| me.name.clone(), |m| m.name);
         match self.store.changes(me, &s.since) {
@@ -325,6 +382,18 @@ pub fn serve(app: App, bind: &str) -> anyhow::Result<()> {
             std::thread::sleep(std::time::Duration::from_secs(1800));
         }
     });
+    let reader = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            for (group, key) in reader.store.wanted_tricounts() {
+                match reader.read_again(&group, &key) {
+                    Ok(c) => println!("[tricount] {} new, {} changed, {} gone", c.added, c.changed, c.removed),
+                    Err(e) => eprintln!("[tricount] {}", e.0),
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+    });
     for w in workers {
         let _ = w.join();
     }
@@ -338,8 +407,14 @@ mod tests {
     use rusqlite::Connection;
 
     fn app() -> App {
-        let fx = Fx::new(Connection::open_in_memory().unwrap(), Box::new(|_| Ok([("EUR".into(), 1.0), ("HKD".into(), 8.0)].into()))).unwrap();
-        App { store: Store::new(Connection::open_in_memory().unwrap(), fx).unwrap(), page: Page::new(), proxy: false, visits: Mutex::default() }
+        let fx = Fx::new(Connection::open_in_memory().unwrap(), Box::new(|_: &str| Ok([("EUR".into(), 1.0), ("HKD".into(), 8.0)].into()))).unwrap();
+        App { store: Store::new(Connection::open_in_memory().unwrap(), fx).unwrap(), page: Page::new(), proxy: false, visits: Mutex::default(), looked: Mutex::default(), tricount: Box::new(tricounts) }
+    }
+
+    fn tricounts(key: &str) -> anyhow::Result<Value> {
+        use crate::tricount::tests::{entry, registry};
+        anyhow::ensure!(key == "tAbc123Def456", "Tricount said 404");
+        Ok(registry(vec![entry(1, "NORMAL", "Ann", ("-10.00", "GBP"), ("-10.00", "GBP"), &[("Bo", "-10.00", "-10.00", Some(1))], "a")]))
     }
 
     fn post(app: &App, path: &str, key: Option<&str>, body: Value) -> (u16, Value) {
@@ -390,6 +465,26 @@ mod tests {
         assert_eq!(app.answer(&a).status, 403);
         (a.origin, a.json) = (None, false);
         assert_eq!(app.answer(&a).status, 403);
+    }
+
+    #[test]
+    fn a_tricount_link_becomes_a_group() {
+        let app = app();
+        let (ann, _) = app.store.new_person("Ann").unwrap();
+        let ask = |key: Option<&str>, v: Value| post(&app, "/api/tricount", key, v);
+        assert_eq!(ask(None, json!({"link": "https://tricount.com/tAbc123Def456"})).0, 401);
+        assert_eq!(ask(Some(&ann), json!({"link": "https://evil.example/tAbc123Def456"})).0, 409);
+        assert!(ask(Some(&ann), json!({"link": "https://tricount.com/tNotThereAtAll"})).1["error"].as_str().unwrap().contains("404"));
+        let (_, v) = ask(Some(&ann), json!({"link": "https://tricount.com/tAbc123Def456"}));
+        assert_eq!((v["title"].clone(), v["entries"].clone(), v["people"][1]["name"].clone()), (json!("Flat"), json!(1), json!("Bo")));
+        let (s, v) = ask(Some(&ann), json!({"link": "https://tricount.com/tAbc123Def456", "group": "flat", "me": "m0000Ann"}));
+        assert_eq!((s, v), (200, json!({"added": 1, "changed": 0, "removed": 0})));
+        assert_eq!(ask(Some(&ann), json!({"group": "flat"})), (200, json!({"added": 0, "changed": 0, "removed": 0})));
+        let (eve, _) = app.store.new_person("Eve").unwrap();
+        assert_eq!(ask(Some(&eve), json!({"group": "flat"})).0, 409);
+        let (_, v) = post(&app, "/api/sync", Some(&ann), json!({}));
+        assert_eq!(v["groups"][0]["net"], json!({"m0000Ann": 1000, "m0000Bo": -1000}));
+        assert!(!v.to_string().contains("tAbc123Def456"), "the Tricount's link stays on the server");
     }
 
     #[test]
