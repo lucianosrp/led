@@ -60,6 +60,25 @@ export function nets(g) {
 // how many `to` one `from` is, by the latest rates here; 0 when that isn't known
 export const guess = (from, to) => (from === to ? 1 : (saved.rates && saved.rates[to] / saved.rates[from]) || 0);
 
+// My balance over all groups, in the currency most of them use. The sum is null
+// while a rate it needs isn't here: leaving a group out would be a wrong total.
+export function overall(groups) {
+  const count = {};
+  for (const g of groups) count[g.currency] = (count[g.currency] || 0) + 1;
+  const currency = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+  let sum = 0;
+  let isAbout = false;
+  for (const g of groups) {
+    const v = nets(g)[g.me] || 0;
+    if (!v) continue;
+    const rate = guess(g.currency, currency);
+    if (!rate) return { sum: null, currency, isAbout: false };
+    if (g.currency !== currency) isAbout = true;
+    sum += convert(Math.abs(v), rate, g.currency, currency) * Math.sign(v);
+  }
+  return { sum, currency, isAbout };
+}
+
 // What the server will make of an entry, until it says so itself.
 export function price(g, e) {
   if (e.currency === g.currency) Object.assign(e, { rate: 1, rate_src: "same" });

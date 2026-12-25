@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import * as m from "../web/js/money.js";
+import * as m from "../js/money.js";
 
 const cases = JSON.parse(readFileSync(new URL("../../core/tests/split.json", import.meta.url), "utf8"));
 

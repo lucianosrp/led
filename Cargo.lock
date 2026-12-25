@@ -1181,7 +1181,7 @@ checksum = "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
 
 [[package]]
 name = "led"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "aegis",
  "anyhow",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "led-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "led-server"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "flate2",

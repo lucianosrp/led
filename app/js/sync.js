@@ -148,6 +148,7 @@ export async function rates() {
     saved.rates = await api("/api/rates");
     saved.ratesAt = Date.now();
     keep();
+    on.draw();
   } catch {
     // the old ones do until there is a connection
   }

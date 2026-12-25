@@ -1,50 +1,13 @@
-// The page in a real browser, against a real server with a throwaway ledger:
-// two people, three devices, a tunnel without a connection.
+// The app from the first group to the last goodbye: two people, three devices,
+// a tunnel without a connection. What it needs is in browser.mjs.
 //
-//   cargo build -p led-server && npm install --no-save playwright-core@1
-//   node --test server/tests/page.mjs
-//
-// Uses the Chrome that is installed; CHROME=/path/to/one uses another.
+//   node --test app/tests/app.mjs
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { invite, open, stop, wrong } from "./browser.mjs";
 
-const { chromium } = createRequire(import.meta.url)("playwright-core");
-const program = process.env.LED_SERVER || fileURLToPath(new URL("../../target/debug/led-server", import.meta.url));
-const home = `http://127.0.0.1:${20000 + (process.pid % 20000)}`;
-const data = mkdtempSync(`${tmpdir()}/led-page-`);
-const server = spawn(program, ["serve", "--bind", home.slice(7), "--data", data], {
-  stdio: "ignore",
-  env: { ...process.env, LED_URL: home },
-});
-const chrome = process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" };
-const browser = await chromium.launch({ ...chrome, args: ["--no-proxy-server"] });
-after(async () => {
-  await browser.close();
-  server.kill();
-  rmSync(data, { recursive: true });
-});
-for (let i = 0; !(await fetch(home + "/healthz").catch(() => null))?.ok; i++) {
-  assert.ok(i < 50, "the server doesn't start");
-  await new Promise((r) => setTimeout(r, 100));
-}
-const mine = execFileSync(program, ["invite", "Ann", "--data", data], { encoding: "utf8", env: { ...process.env, LED_URL: home } }).match(
-  /\/u\/[\w-]{22}/,
-)[0];
-
-const wrong = [];
-const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "en-HK", timezoneId: "Asia/Hong_Kong" };
-async function open(path, options) {
-  const page = await (await browser.newContext({ ...phone, ...options })).newPage();
-  page.setDefaultTimeout(6000);
-  page.on("pageerror", (e) => wrong.push(String(e)));
-  await page.goto(home + path);
-  return page;
-}
+after(stop);
+const mine = invite("Ann");
 const tap = (page, name) => page.getByRole("button", { name }).first().click();
 const saved = (page) => page.evaluate(() => JSON.parse(localStorage.led));
 const group = async (page) => Object.values((await saved(page)).groups)[0];
@@ -219,4 +182,4 @@ step("leaving asks first", async () => {
   await says(bo, "No groups yet");
 });
 
-step("nothing went wrong in the page", () => assert.deepEqual(wrong, []));
+step("nothing went wrong in the app", () => assert.deepEqual(wrong, []));
