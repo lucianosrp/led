@@ -11,8 +11,10 @@ tap their name, and that's it: no account, no app store, no ads.
 - **Any currency.** An expense in yen stays in yen and counts at that day's rate. Or type what your bank really charged.
 - **Any split.** Equally, by shares, by amount, or the group's usual split: 60/40 on the rent, without typing it each time.
 - **Settle up** in the fewest payments.
+- **The rent adds itself.** Set an expense to repeat every week, two weeks, month or year.
+- **Search as you type.** `rent december`, `sushi bo` or `18,700`, in one group or all of them, with what it came to.
 - **Works offline.** Add an expense on the plane, and it is sent when you land.
-- **Light.** The whole app is one download of 22 KB, and opens at once.
+- **Light.** The whole app is one download of 24 KB, and opens at once.
 - **Yours.** The data is one file on your server. The app loads nothing from other sites and tracks nobody. Export to CSV at any time.
 
 ## On your phone
@@ -20,8 +22,8 @@ tap their name, and that's it: no account, no app store, no ads.
 1. Open the link you were sent, and tap your name.
 2. **iPhone:** in Safari, *Share*, then *Add to Home Screen*. **Android:** in Chrome, the menu, then *Add to Home screen*.
 
-It then opens like any other app. On a computer the same link shows your groups and one of them side by side, and `n` adds an
-expense.
+It then opens like any other app. On a computer the same link shows your groups and one of them side by side, `n` adds an
+expense and `/` searches.
 
 ## Coming from Tricount?
 
@@ -36,6 +38,7 @@ How they compare, as of December 2026:
 | Works offline | yes | yes |
 | Several currencies | yes, by the day's rate or your bank's | yes |
 | The group's usual split is remembered | yes | [not at the moment](https://help.tricount.com/articles/what-happened-with-tricount-premium) |
+| Repeating expenses | yes | [each one by hand](https://tricount.com/splitwise-vs-tricount) |
 | Export | CSV | [no longer](https://help.tricount.com/articles/what-happened-with-tricount-premium) |
 | Open source, on your own server | yes | no |
 | Photos of receipts | not yet | yes |
@@ -75,7 +78,7 @@ There is also [a tool for the terminal](cli/README.md), with an encrypted ledger
 ```
 cargo run -p led-server -- serve            # http://127.0.0.1:8790, data in ./led-data
 cargo test --workspace
-node --test app/tests/money.test.mjs app/tests/sync.test.mjs
+node --test app/tests/*.test.mjs
 
 # the app in a real Chrome, two people on three devices
 cargo build -p led-server && npm install --no-save playwright-core@1
@@ -83,7 +86,8 @@ node --test app/tests/app.mjs
 node app/tests/screenshots.mjs              # the pictures above
 ```
 
-`core/src/money.rs` and `app/js/money.js` do the same sums, and are held to the same cases (`core/tests/split.json`).
+`core/src/money.rs` and `app/js/money.js` do the same sums, and are held to the same cases (`core/tests/split.json`). So are
+`day.rs` and `days.js` (`core/tests/days.json`).
 
 ## Licence
 

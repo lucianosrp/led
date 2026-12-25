@@ -634,11 +634,51 @@ ol {
   padding: 0;
 }
 .find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   background: var(--soft);
+  color: var(--mute);
+  border-radius: 13px;
+  padding: 0 12px;
+  min-height: 42px;
+}
+.seg + div > .find {
+  margin-top: 10px;
+}
+.find + .card {
+  margin-top: 10px;
+}
+.find svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+.finding {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: 10px;
+}
+.finding + .page {
+  margin-top: 0;
+  border-radius: 0;
+  min-height: 60dvh;
+}
+.finding input {
+  background: #ffffff26;
   border-radius: 13px;
   padding: 0 14px;
   min-height: 42px;
-  margin-top: 10px;
+  margin-right: 8px;
+  color-scheme: dark;
+}
+.finding input::placeholder {
+  color: #ffffffb3;
 }
 #toast {
   position: fixed;

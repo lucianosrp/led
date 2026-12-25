@@ -3,7 +3,7 @@
 import { entrySheet } from "./entry.js";
 import { newGroup } from "./group.js";
 import { enter, isInstalled, switchSheet } from "./me.js";
-import { draw, route } from "./pages.js";
+import { draw, goFind, route } from "./pages.js";
 import { isOpen } from "./sheet.js";
 import { become, keep, saved, ui } from "./state.js";
 import { rates, sync } from "./sync.js";
@@ -47,11 +47,13 @@ document.addEventListener("visibilitychange", () => {
   rates();
 });
 addEventListener("keydown", (x) => {
-  if (x.key !== "n" || isOpen() || x.ctrlKey || x.metaKey || x.altKey) return;
+  if (!["n", "/"].includes(x.key) || isOpen() || x.ctrlKey || x.metaKey || x.altKey) return;
   if (/INPUT|SELECT/.test(document.activeElement.tagName)) return;
   const { g } = route();
+  if (ui.out || ui.joining) return;
   x.preventDefault();
-  if (g) entrySheet(g);
+  if (x.key === "/") saved.key && goFind(g);
+  else if (g) entrySheet(g);
   else if (saved.key) newGroup();
 });
 if ("serviceWorker" in navigator) {

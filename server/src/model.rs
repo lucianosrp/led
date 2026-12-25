@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use led_core::day::Every;
 use led_core::money::Split;
 pub use led_core::tricount::Kind;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 pub const MAX_GROUPS: i64 = 60;
 pub const MAX_MEMBERS: i64 = 60;
@@ -19,6 +20,22 @@ pub fn is_id(s: &str) -> bool {
 pub fn line(s: &str, max: usize) -> String {
     let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     s.trim().chars().take(max).collect::<String>().trim_end().to_string()
+}
+
+/// An entry that comes back. The newest of its series carries this.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Repeat {
+    pub every: Every,
+    /// the day the next one is added
+    pub next: String,
+    /// the day of the month it is meant for: [`led_core::day::next`]
+    #[serde(default)]
+    pub on: u8,
+}
+
+/// Tells "not sent" from "sent as nothing".
+fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 /// What a device sends.
@@ -40,6 +57,9 @@ pub struct Draft {
     pub rate: Option<f64>,
     #[serde(default)]
     pub rate_src: Option<String>,
+    /// null ends it; without it (an older page) it stays what it was
+    #[serde(default, deserialize_with = "given")]
+    pub repeat: Option<Option<Repeat>>,
 }
 
 /// What is kept, and sent to everyone in the group.
@@ -66,6 +86,11 @@ pub struct Entry {
     pub added_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
+    /// it came by itself, as the next of a series
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 impl Entry {

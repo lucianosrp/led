@@ -3,6 +3,8 @@
 use std::ops::Range;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -41,6 +43,33 @@ pub fn shift(day: &str, by: i64) -> String {
     day_of(secs_of(day) + by * 86_400)
 }
 
+/// How often something comes back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Every {
+    Week,
+    Fortnight,
+    Month,
+    Year,
+}
+
+/// The next of a series. `on` is the day of the month it is meant for: the
+/// 31st is the 28th in February, and the 31st again in March. The app does the
+/// same (`app/js/days.js`): both are held to `core/tests/days.json`.
+pub fn next(day: &str, every: Every, on: u8) -> String {
+    let months = match every {
+        Every::Week => return shift(day, 7),
+        Every::Fortnight => return shift(day, 14),
+        Every::Month => 1,
+        Every::Year => 12,
+    };
+    let n = |r: Range<usize>| day.get(r).and_then(|x| x.parse::<i64>().ok()).unwrap_or(1);
+    let month = n(0..4) * 12 + n(5..7) - 1 + months;
+    let first = format!("{:04}-{:02}-01", month.div_euclid(12), month.rem_euclid(12) + 1);
+    let same = shift(&first, i64::from(on.clamp(1, 31)) - 1);
+    if same[..7] == first[..7] { same } else { shift(&format!("{}-01", &same[..7]), -1) }
+}
+
 /// A real day, written like 2026-12-25, from 1990 to 2100.
 pub fn is_day(s: &str) -> bool {
     s.len() == 10 && s.get(..4).is_some_and(|y| ("1990"..="2100").contains(&y)) && day_of(secs_of(s)) == s
@@ -57,6 +86,14 @@ mod tests {
         assert_eq!(day_of(secs_of("2024-02-29")), "2024-02-29");
         assert_eq!((shift("2024-03-01", -1), shift("2025-12-31", 1)), ("2024-02-29".into(), "2026-01-01".into()));
         assert_eq!(secs_of("soon"), 0);
+    }
+
+    #[test]
+    fn a_series_keeps_its_day() {
+        let cases: Vec<(String, Every, u8, String)> = serde_json::from_str(include_str!("../tests/days.json")).unwrap();
+        for (day, every, on, want) in cases {
+            assert_eq!(next(&day, every, on), want, "{day} {every:?} {on}");
+        }
     }
 
     #[test]

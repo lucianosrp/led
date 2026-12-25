@@ -40,7 +40,7 @@ const changes = {
   },
   put_entry(o, g) {
     const was = g.entries[o.entry.id];
-    const who = { added_by: was?.added_by || g.me, added_at: was?.added_at || seconds(), changed_by: was && g.me };
+    const who = { added_by: was?.added_by || g.me, added_at: was?.added_at || seconds(), changed_by: was && g.me, auto: was?.auto };
     g.entries[o.entry.id] = price(g, { ...who, ...structuredClone(o.entry), wait: true });
   },
   del_entry(o, g) {

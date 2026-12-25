@@ -56,6 +56,8 @@ await sync([
   entry("flat", "2026-11-01", "Rent", 165000, "GBP", 1, [60, 40]),
   entry("flat", "2026-11-03", "Groceries", 6480, "GBP", 0, [1, 1]),
   entry("flat", "2026-11-05", "Electricity", 7260, "GBP", 0, [1, 1]),
+  entry("flat", "2026-11-06", "Internet", 3200, "GBP", 1, [1, 1]),
+  entry("flat", "2026-11-07", "Dinner with Mum", 8400, "GBP", 0, [1, 1]),
 ]);
 await pause();
 await sync([

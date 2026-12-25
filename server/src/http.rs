@@ -6,6 +6,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use led_core::day::today;
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::api::{App, Ask, JSON, Reply};
@@ -117,6 +118,15 @@ fn keep_rates(app: &App) {
     }
 }
 
+/// The rent, on the day it is due.
+fn add_due(app: &App) {
+    match app.store.add_due(&today()) {
+        Ok(n) if n > 0 => println!("[repeat] added {n}"),
+        Err(e) => eprintln!("[repeat] {}", e.0),
+        _ => {}
+    }
+}
+
 /// The Tricounts someone is looking at.
 fn follow_tricounts(app: &App) {
     for (group, key) in app.store.wanted_tricounts() {
@@ -134,6 +144,7 @@ pub fn serve(app: App, bind: &str) -> anyhow::Result<()> {
     println!("led is on http://{bind}");
     every(1800, &app, keep_rates);
     every(10, &app, follow_tricounts);
+    every(60, &app, add_due);
     let workers: Vec<_> = (0..WORKERS)
         .map(|_| {
             let (server, app) = (server.clone(), app.clone());

@@ -9,7 +9,7 @@ use led_core::tricount::{Book, Line};
 use rusqlite::{Transaction, params};
 
 use crate::model::{Done, Entry, MAX_ENTRIES, NewMember, Op, Refused, is_id, line, no};
-use crate::store::{Me, Store, add_member, bump, currency_of, order, put, remember, seat};
+use crate::store::{Me, Store, add_member, bump, currency_of, live, order, put, remember, seat};
 
 /// Someone looking at the group has it read again after this long.
 const EVERY: i64 = 3 * 3600;
@@ -96,7 +96,10 @@ impl Store {
             if was.as_ref() == Some(&l.stamp) {
                 continue;
             }
-            put(tx, group, &self.entry(l, &to)?, step()?, person)?;
+            let mut e = self.entry(l, &to)?;
+            // Tricount knows nothing of what was set to repeat here
+            e.repeat = live(tx, group, &l.id)?.and_then(|w| w.repeat);
+            put(tx, group, &e, step()?, person)?;
             tx.execute("INSERT OR REPLACE INTO tricount_lines(grp, entry, stamp) VALUES (?1, ?2, ?3)", params![group, l.id, l.stamp])?;
             *(if was.is_some() { &mut done.changed } else { &mut done.added }) += 1;
         }
@@ -146,6 +149,8 @@ impl Store {
             added_by: l.by.clone(),
             added_at: l.at,
             changed_by: None,
+            repeat: None,
+            auto: false,
         })
     }
 
@@ -337,6 +342,9 @@ mod tests {
         let ours = json!({"op": "put_entry", "group": "flat", "entry": {"id": "ours", "kind": "expense", "title": "Ours", "amount": 200, "currency": "GBP",
             "date": "2026-03-05", "by": "m0000Ann", "split": {"mode": "equal", "of": {"m0000Bo": 1}}}});
         s.apply(&me, &serde_json::from_value(ours).unwrap()).unwrap();
+        // and so does that one of theirs repeats here, when they change it
+        let sql = "UPDATE entries SET doc = json_set(doc, '$.repeat', json('{\"every\":\"month\",\"next\":\"2099-01-01\"}')) WHERE json_extract(doc, '$.amount') = 3333";
+        assert_eq!(s.db().execute(sql, []).unwrap(), 1);
         let mut next = some();
         next.remove(3);
         next[0] = entry(1, "NORMAL", "Ann", ("-40.00", "GBP"), ("-40.00", "GBP"), &[("Bo", "-40.00", "-40.00", Some(1))], "b");
@@ -344,6 +352,8 @@ mod tests {
         assert_eq!(s.mirror("flat", &book(&registry(next)).unwrap()).unwrap(), Changed { added: 1, changed: 1, removed: 1 });
         let g = now_of(&s, &me);
         assert_eq!(g["entries"].as_array().unwrap().len(), 7);
+        let theirs = g["entries"].as_array().unwrap().iter().find(|e| !e["repeat"].is_null()).unwrap();
+        assert_eq!((&theirs["amount"], &theirs["repeat"]["next"]), (&json!(4000), &json!("2099-01-01")));
         assert_eq!(g["members"].as_array().unwrap().len(), 3, "someone new came along");
         assert_eq!(g["net"]["m0000Ann"], 2667 - 1667 + 4000 + 300 + 200);
 

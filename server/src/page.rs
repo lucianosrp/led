@@ -31,7 +31,7 @@ macro_rules! scripts {
     ($($name:literal)*) => { [$(include_str!(concat!("../../app/js/", $name, ".js"))),*] };
 }
 /// What runs at once in one file uses only the files before it.
-const SCRIPTS: [&str; 10] = scripts!("money" "state" "look" "sync" "sheet" "entry" "group" "me" "pages" "start");
+const SCRIPTS: [&str; 12] = scripts!("money" "days" "state" "look" "find" "sync" "sheet" "entry" "group" "me" "pages" "start");
 
 /// The modules as one script.
 fn join(files: &[&str]) -> String {

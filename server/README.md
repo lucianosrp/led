@@ -52,6 +52,12 @@ currency codes.
 Another program can read a person's groups with `GET /api/groups` and `Authorization: Bearer KEY` (the last part of the
 personal link). It changes nothing, and the answer holds no links.
 
+## What repeats
+
+An expense set to repeat is added again on its day, just after midnight UTC, like any other: at that day's rate, and with
+the split and amount of the one before it. The newest one carries the series on, so changing it changes those that follow, and
+deleting it ends them. Days missed while the server was down are added when it is back.
+
 ## From Tricount
 
 "Bring a Tricount here" reads it the way Tricount's own app does, since there is no public API. It only reads: nothing is
@@ -69,7 +75,7 @@ here. If Tricount turns the reader away (it does that to old versions of its app
 | `src/model.rs` | what a device sends and gets, and the limits |
 | `src/store.rs`, `ops.rs`, `read.rs` | the database: tables, changing, reading |
 | `src/api.rs`, `http.rs` | the answers, and the plumbing under them |
-| `src/fx.rs`, `mirror.rs` | rates by day; groups that follow a Tricount |
+| `src/fx.rs`, `mirror.rs`, `repeat.rs` | rates by day; groups that follow a Tricount; expenses that repeat |
 | `src/page.rs` | makes one file of the app's modules in `../app` |
 
 The API is described at the top of `src/api.rs`. How to test is in [the main README](../README.md#working-on-it).

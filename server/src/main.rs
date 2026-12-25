@@ -9,6 +9,7 @@ mod model;
 mod ops;
 mod page;
 mod read;
+mod repeat;
 mod store;
 #[cfg(test)]
 mod tests;
