@@ -57,6 +57,9 @@ and working offline need HTTPS.
 The page loads nothing from other sites. The server asks Frankfurter for rates and sends it nothing but days and
 currency codes.
 
+Another program can read a person's groups with `GET /api/groups` and `Authorization: Bearer KEY` (the last part of the
+personal link). It changes nothing, and the answer holds no links.
+
 ## From Tricount
 
 "Bring a Tricount here" reads it the way Tricount's own app does, since there is no public API. It only reads: nothing is

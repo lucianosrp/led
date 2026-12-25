@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "led-server"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "flate2",

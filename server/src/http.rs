@@ -6,6 +6,7 @@
 //! GET  /api/peek/{link}            a group's name and people, before joining
 //! POST /api/join                   take a seat: {link, member | name}
 //! POST /api/sync                   {since: {group: rev}, ops: [...]} -> what changed
+//! GET  /api/groups?{group}={rev}   the same without changing anything, for other programs
 //! GET  /api/rates                  the latest rates, for previews
 //! POST /api/tricount               {link}: what is in it; {link, group, me}: make a group
 //!                                  of it; {group}: read that group's again, now
@@ -22,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
+use crate::money;
 use crate::page::{self, Page};
 use crate::store::{Me, Op, Refused, Store};
 use crate::tricount::{self, Book};
@@ -181,6 +183,10 @@ impl App {
                 Some(me) => self.bring(a, &me).unwrap_or_else(|e| Reply::error(409, &e.0)),
                 None => Reply::error(401, "Open your link again"),
             },
+            (false, "/api/groups") => match me {
+                Some(me) => self.groups(a, &me),
+                None => Reply::error(401, "Open your link again"),
+            },
             (false, "/api/rates") => match (me, self.store.fx.latest()) {
                 (None, _) => Reply::error(401, "Open your link again"),
                 (_, None) => Reply::error(503, "No rates yet"),
@@ -250,6 +256,28 @@ impl App {
         let done = self.book(key).and_then(|b| self.store.mirror(group, &b));
         self.store.read_tricount(group, done.as_ref().err().map(|e| e.0.as_str()))?;
         done
+    }
+
+    /// A person's groups for another program that only reads. It gets no links,
+    /// so what it keeps lets nobody in.
+    fn groups(&self, a: &Ask, me: &Me) -> Reply {
+        let asked = a.path.split_once('?').map_or("", |q| q.1);
+        let since = asked.split('&').filter_map(|p| p.split_once('=')).filter_map(|(g, r)| Some((g.to_string(), r.parse().ok()?))).collect();
+        self.store.want_tricounts(me.id);
+        match self.store.changes(me, &since) {
+            Ok((mut groups, gone)) => {
+                for g in groups.iter_mut().filter_map(Value::as_object_mut) {
+                    let digits = g["currency"].as_str().map(money::digits);
+                    g.remove("token");
+                    g.insert("digits".into(), json!(digits));
+                }
+                Reply::json(&json!({"name": me.name, "groups": groups, "gone": gone}))
+            }
+            Err(e) => {
+                eprintln!("[groups] {e:#}");
+                Reply::error(500, "The server had a problem")
+            }
+        }
     }
 
     /// Do what the device asks, in order, then tell it what changed. One thing
@@ -465,6 +493,30 @@ mod tests {
         assert_eq!(app.answer(&a).status, 403);
         (a.origin, a.json) = (None, false);
         assert_eq!(app.answer(&a).status, 403);
+    }
+
+    #[test]
+    fn another_program_reads_without_links() {
+        let app = app();
+        let (ann, _) = app.store.new_person("Ann").unwrap();
+        let new = json!({"op": "new_group", "group": "trip", "name": "Trip", "currency": "JPY", "me": "aaaa",
+            "members": [{"id": "aaaa", "name": "Ann"}, {"id": "bbbb", "name": "Bo"}]});
+        let dinner = json!({"op": "put_entry", "group": "trip", "entry": {"id": "e001", "kind": "expense", "title": "Dinner", "amount": 1000,
+            "currency": "JPY", "date": "2026-01-05", "by": "aaaa", "split": {"mode": "equal", "of": {"aaaa": 1, "bbbb": 1}}}});
+        post(&app, "/api/sync", Some(&ann), json!({"ops": [new, dinner]}));
+        let get = |key: Option<&str>, q: &str| {
+            let r = app.answer(&Ask { path: format!("/api/groups{q}"), key: key.map(Into::into), ..Default::default() });
+            assert!(r.headers.iter().all(|h| h.0 != "Set-Cookie"));
+            (r.status, serde_json::from_slice::<Value>(&r.body).unwrap())
+        };
+        assert_eq!(get(None, "").0, 401);
+        let (status, v) = get(Some(&ann), "");
+        let g = &v["groups"][0];
+        assert_eq!((status, g["net"]["aaaa"].clone(), g["digits"].clone(), g["me"].clone()), (200, json!(500), json!(0), json!("aaaa")));
+        assert_eq!(g["entries"][0]["title"], "Dinner");
+        assert!(g.get("token").is_none() && !v.to_string().contains(&ann), "nothing in it lets anyone in");
+        let (_, v) = get(Some(&ann), &format!("?trip={}&old=3&x", g["rev"]));
+        assert_eq!((v["groups"].clone(), v["gone"].clone()), (json!([]), json!(["old"])));
     }
 
     #[test]
