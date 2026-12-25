@@ -10,8 +10,8 @@ use led_core::money::{self, MAX_AMOUNT, Mode, Split};
 use led_core::random::token;
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use crate::model::{Done, Draft, Entry, Kind, MAX_ENTRIES, MAX_GROUPS, NewMember, Op, Refused, is_id, line, no};
-use crate::store::{Me, Store, add_member, bump, currency_of, entries, has_member, order, put, remember, seat, sit};
+use crate::model::{Done, Draft, Entry, Kind, MAX_GROUPS, NewMember, Op, Refused, Repeat, is_id, line, no};
+use crate::store::{Me, Store, add_member, bump, currency_of, entries, entry, has_member, is_full, live, order, put, remember, seat, sit};
 
 impl Store {
     /// Do one thing a device asks for. Rates are fetched before the database is
@@ -150,15 +150,14 @@ impl Store {
         if d.kind == Kind::Payment && (d.split.of.len() != 1 || d.split.of.contains_key(&d.by)) {
             return no("Choose who the payment went to");
         }
-        let was: Option<String> =
-            tx.query_row("SELECT doc FROM entries WHERE grp = ?1 AND id = ?2", [group, &d.id], |r| r.get(0)).optional()?;
-        if was.is_none() {
-            let n: i64 = tx.query_row("SELECT count(*) FROM entries WHERE grp = ?1", [group], |r| r.get(0))?;
-            if n >= MAX_ENTRIES {
-                return no("This group is full. Start a new one.");
-            }
+        let was = entry(tx, group, &d.id)?;
+        if was.is_none() && is_full(tx, group)? {
+            return no("This group is full. Start a new one.");
         }
-        let was: Option<Entry> = was.and_then(|doc| serde_json::from_str(&doc).ok());
+        let repeat = match &d.repeat {
+            None => was.as_ref().and_then(|w| w.repeat.clone()),
+            Some(r) => r.as_ref().map(|r| repeating(r, &d.date, was.as_ref())).transpose()?,
+        };
         let mut e = Entry {
             id: d.id.clone(),
             kind: d.kind,
@@ -176,6 +175,8 @@ impl Store {
             added_by: was.as_ref().map_or_else(|| mine.to_string(), |w| w.added_by.clone()),
             added_at: was.as_ref().map_or_else(now, |w| w.added_at),
             changed_by: was.as_ref().map(|_| mine.to_string()),
+            repeat,
+            auto: was.as_ref().is_some_and(|w| w.auto),
         };
         self.price(&mut e, &currency_of(tx, group)?, &order, was.as_ref())?;
         let rev = bump(tx, group)?;
@@ -183,7 +184,7 @@ impl Store {
     }
 
     /// Fill in the rate, the total and each part in the group's currency.
-    fn price(&self, e: &mut Entry, to: &str, order: &[String], was: Option<&Entry>) -> Done<()> {
+    pub(crate) fn price(&self, e: &mut Entry, to: &str, order: &[String], was: Option<&Entry>) -> Done<()> {
         if e.currency == to {
             (e.rate, e.rate_src) = (1.0, "same".into());
         } else if e.rate_src == "manual" {
@@ -227,9 +228,7 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         // someone may have deleted it since
-        let doc: Option<String> =
-            tx.query_row("SELECT doc FROM entries WHERE grp = ?1 AND id = ?2 AND gone = 0", [group, id], |r| r.get(0)).optional()?;
-        let Some(mut e) = doc.and_then(|d| serde_json::from_str::<Entry>(&d).ok()) else { return Ok(false) };
+        let Some(mut e) = live(&tx, group, id)? else { return Ok(false) };
         if self.price(&mut e, &currency_of(&tx, group)?, &order(&tx, group)?, None).is_err() || e.rate_src != "day" {
             return Ok(false);
         }
@@ -238,6 +237,17 @@ impl Store {
         tx.commit()?;
         Ok(true)
     }
+}
+
+/// How an entry of this day repeats, as asked for.
+fn repeating(r: &Repeat, date: &str, was: Option<&Entry>) -> Done<Repeat> {
+    if !is_day(&r.next) || r.next.as_str() <= date {
+        return no("The next one has to be later than this one");
+    }
+    // the 31st stays the 31st, also while the newest one is of 28 February
+    let kept = was.filter(|w| w.date == date).and_then(|w| w.repeat.as_ref()).filter(|w| w.every == r.every);
+    let on = kept.map_or_else(|| date[8..].parse().unwrap_or(1), |w| w.on);
+    Ok(Repeat { on, ..r.clone() })
 }
 
 fn rename_me(tx: &Transaction, me: &Me, name: &str) -> Done<()> {

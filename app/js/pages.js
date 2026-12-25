@@ -1,9 +1,11 @@
-// The pages: all my groups, and one group with its expenses and balances.
+// The pages: all my groups, one group with its expenses and balances, and the search.
 
 import { entrySheet } from "./entry.js";
+import { finder, readAll } from "./find.js";
 import { groupSheet, newGroup, shareSheet, tricountSheet } from "./group.js";
 import {
   $,
+  EVERY,
   addButton,
   big,
   card,
@@ -16,42 +18,57 @@ import {
   h,
   icon,
   iso,
+  link,
   money,
   ownFace,
-  plain,
   signed,
+  svg,
   title,
   tone,
 } from "./look.js";
 import { doorPage, installHint, joinPage, meSheet } from "./me.js";
 import { parts, settle } from "./money.js";
-import { effect, here, list, name, nets, on, overall, saved, ui, you } from "./state.js";
+import { effect, here, list, name, nets, on, overall, saved, spent, ui, you } from "./state.js";
 
 // a list and a group beside it
 const wide = matchMedia("(min-width: 1000px)");
 const PAGE = 120;
+// more than fit on a phone, and few enough to draw between two keys
+const FOUND = 40;
 
-// #/g/ID for a group's expenses, #/g/ID/b for its balances, else all groups
+// #/g/ID for a group's expenses, #/g/ID/b for its balances, #/g/ID/find and #/find
+// to search it or everything, else all groups
 export function route() {
-  const [, id, tab] = location.hash.match(/^#\/g\/([\w-]+)(\/b)?/) || [];
-  return { g: saved.groups[id], balances: !!tab };
+  const [, id, tab] = location.hash.match(/^#\/(?:g\/([\w-]+)\/?)?(b|find)?$/) || [];
+  return { g: saved.groups[id], balances: tab === "b", finding: tab === "find" };
 }
+const path = (g, tab) => "#/" + [g && "g/" + g.id, tab].filter(Boolean).join("/");
 export function goTo(g, balances) {
-  location.hash = g ? "#/g/" + g.id + (balances ? "/b" : "") : "#/";
+  location.hash = path(g, balances && "b");
+}
+// All in the same tap: an iPhone shows its keyboard for nothing else.
+export function goFind(g, query = "") {
+  if (route().finding && !query) return $("#find").focus();
+  Object.assign(ui, { find: query, found: FOUND });
+  history.pushState({ find: 1 }, "", path(g, "find"));
+  scrollTo(0, 0);
+  draw();
+  $("#find").focus();
 }
 
 export function draw() {
   const app = $("#app");
   if (ui.joining) return app.replaceChildren(joinPage());
   if (!saved.key || ui.out) return app.replaceChildren(doorPage());
-  const { g, balances } = route();
+  const { g, balances, finding } = route();
   document.title = g ? g.name + " · led" : "led";
   // the search keeps its cursor
   const typing = document.activeElement?.id === "find" ? document.activeElement.selectionStart : null;
+  const page = finding ? findPage(g) : g && groupPage(g, balances);
   if (wide.matches) {
-    const main = g ? groupPage(g, balances) : h("div.empty", {}, h("img", { src: "/icon-192.png", alt: "" }), "Choose a group");
+    const main = page || h("div.empty", {}, h("img", { src: "/icon-192.png", alt: "" }), "Choose a group");
     app.replaceChildren(h("div.two", {}, h("aside", {}, homePage(g)), h("main", {}, main)));
-  } else app.replaceChildren(g ? groupPage(g, balances) : homePage());
+  } else app.replaceChildren(page || homePage());
   if (typing !== null) {
     $("#find")?.focus();
     $("#find")?.setSelectionRange(typing, typing);
@@ -91,7 +108,6 @@ function homePage(open) {
     const people = here(g).map((m) => you(g, m.id));
     const onclick = () => {
       ui.shown = PAGE;
-      ui.find = "";
       goTo(g);
     };
     return h(
@@ -118,7 +134,11 @@ function homePage(open) {
     "div",
     {},
     h("header.top" + side(sum), {}, h("div.in", {}, bar, groups.length > 0 && hero)),
-    h("div.page", {}, h("div.in", {}, offlineNote(), groups.length ? card(groups.map(one)) : none(), installHint())),
+    h(
+      "div.page",
+      {},
+      h("div.in", {}, offlineNote(), findButton(null, groups), groups.length ? card(groups.map(one)) : none(), installHint()),
+    ),
     addButton("New group", newGroup),
   );
 }
@@ -180,38 +200,104 @@ function tricountNote(g) {
 
 function expensesPart(g, all) {
   if (!all.length) return noExpenses(g);
+  const more = () => {
+    ui.shown += 300;
+    draw();
+  };
+  return h("div", {}, findButton(g, [g]), byDay(newest([g]), ui.shown, more));
+}
+
+// everything in these groups as [group, entry] pairs, the newest first
+const newest = (groups) =>
+  groups
+    .flatMap((g) => list(g).map((e) => [g, e]))
+    .sort(([, a], [, b]) => (a.date === b.date ? b.added_at - a.added_at : a.date < b.date ? 1 : -1));
+
+// the first `shown` of those pairs, under their days
+function byDay(all, shown, more, isMixed) {
   const box = h("div");
-  if (all.length > 12) {
-    const search = h("input.find", { id: "find", type: "search", "aria-label": "Search expenses", placeholder: "Search", value: ui.find });
-    search.addEventListener("input", () => {
-      ui.find = search.value;
-      draw();
-    });
-    box.append(search);
-  }
-  const wanted = ui.find.trim().toLowerCase();
-  const text = (e) => [e.title, name(g, e.by), e.note, e.currency, plain(e.amount, e.currency)].join(" ").toLowerCase();
-  const rows = all.filter((e) => !wanted || text(e).includes(wanted));
-  rows.sort((a, b) => (a.date === b.date ? b.added_at - a.added_at : a.date < b.date ? 1 : -1));
   let day = "";
   let ofDay;
-  for (const e of rows.slice(0, ui.shown)) {
+  for (const [g, e] of all.slice(0, shown)) {
     if (e.date !== day) {
       day = e.date;
       ofDay = h("div.card.list");
       box.append(h("h2", {}, dayName(day)), ofDay);
     }
-    ofDay.append(entryRow(g, e));
+    ofDay.append(entryRow(g, e, isMixed));
   }
-  if (!rows.length) box.append(h("div.empty", {}, "Nothing matches."));
-  if (rows.length > ui.shown) {
-    const more = () => {
-      ui.shown += 300;
-      draw();
-    };
-    box.append(h("button.go.quiet.wide", { onclick: more }, `Show ${rows.length - ui.shown} older`));
-  }
+  if (all.length > shown) box.append(h("button.go.quiet.wide", { onclick: more }, `Show ${all.length - shown} older`));
   return box;
+}
+
+// ---- the search ------------------------------------------------------------------
+
+// looks like the field it opens; a short list needs none
+function findButton(g, groups) {
+  if (groups.reduce((n, g) => n + list(g).length, 0) <= 12) return null;
+  return h("button.find", { onclick: () => goFind(g) }, svg("find"), "Search");
+}
+
+// Only what was found is drawn again with a key, not the page.
+function findPage(g) {
+  const groups = g ? [g] : Object.values(saved.groups);
+  const all = newest(groups);
+  const isMixed = groups.length > 1;
+  const found = h("div");
+
+  function show() {
+    const finders = new Map(groups.map((g) => [g, finder(g, ui.find)]));
+    if (![...finders.values()].some(Boolean)) {
+      return found.replaceChildren(h("div.empty", {}, "A title, a name, an amount or a month. Or some of each, like “rent december”."));
+    }
+    const hits = all.filter(([g, e]) => finders.get(g)(e));
+    const more = () => {
+      ui.found += 300;
+      show();
+    };
+    const elsewhere = g && Object.keys(saved.groups).length > 1 && link("Search all groups", () => goFind(null, ui.find));
+    found.replaceChildren(
+      hits.length ? h("h2", {}, `${hits.length} found`, cameTo(hits)) : h("div.empty", {}, "Nothing matches."),
+      byDay(hits, ui.found, more, isMixed),
+      elsewhere ? h("div.empty", {}, elsewhere) : "",
+    );
+  }
+
+  const oninput = () => {
+    Object.assign(ui, { find: input.value, found: FOUND });
+    show();
+  };
+  const input = h("input", {
+    id: "find",
+    type: "search",
+    "aria-label": "Search expenses",
+    placeholder: g ? "Search " + g.name : "Search all groups",
+    value: ui.find,
+    enterkeyhint: "search",
+    autocapitalize: "off",
+    autocomplete: "off",
+    spellcheck: "false",
+    oninput,
+    // the results are there already: only the keyboard goes
+    onkeydown: (x) => x.key === "Enter" && input.blur(),
+  });
+  const back = icon("back", "Back", () => (history.state?.find ? history.back() : goTo(g)));
+  show();
+  setTimeout(readAll, 0, all);
+  return h(
+    "div",
+    {},
+    h("header.top.finding", {}, h("div.in", {}, h("div.bar", {}, back, input))),
+    h("div.page", {}, h("div.in", {}, offlineNote(), found)),
+  );
+}
+
+// what was found comes to this, when it is all in one currency
+function cameTo(hits) {
+  const { currency } = hits[0][0];
+  const { total, part } = spent(hits);
+  if (!total || hits.some(([g]) => g.currency !== currency)) return null;
+  return h("span.num", {}, `${money(total, currency)}, your part ${money(part, currency)}`);
 }
 
 function noExpenses(g) {
@@ -232,36 +318,32 @@ function noExpenses(g) {
   );
 }
 
-function entryRow(g, e) {
+function entryRow(g, e, isMixed) {
   const v = effect(e)[g.me] || 0;
   const isMine = g.me in e.owed || e.by === g.me;
   const paid =
     `${you(g, e.by)} ${e.kind === "income" ? "received" : "paid"}` + (e.currency === g.currency ? "" : " " + money(e.amount, e.currency));
   const text = e.kind === "payment" ? `${you(g, e.by)} → ${you(g, Object.keys(e.owed)[0])}` : paid;
+  const more = [text, EVERY[e.repeat?.every], isMixed && g.name].filter(Boolean);
   const mine = h("div.small.num." + tone(v), {}, v ? signed(v, g.currency) : isMine ? "even" : "not you");
   return h(
     "button.row" + (e.wait ? ".wait" : ""),
     { onclick: () => entrySheet(g, e) },
     row(
       h("span.face", {}, face(e)),
-      [h("div.t.cut", {}, title(e)), h("div.small.mute.cut", {}, text)],
+      [h("div.t.cut", {}, title(e)), h("div.small.mute.cut", {}, more.join(" · "))],
       h("span.r", {}, h("b.num", {}, money(e.total, g.currency)), mine),
     ),
   );
 }
 
 function balancesPart(g, net, plan) {
-  // what the group spent and my part of it, and my side in each currency it was paid in
-  let spent = 0;
-  let part = 0;
+  const { total, part } = spent(list(g).map((e) => [g, e]));
+  // my side in each currency it was paid in
   const mine = {};
   const order = g.members.map((m) => m.id);
   for (const e of list(g)) {
     const sign = e.kind === "income" ? -1 : 1;
-    if (e.kind !== "payment") {
-      spent += sign * e.total;
-      part += sign * (e.owed[g.me] || 0);
-    }
     const owed = Object.fromEntries(parts(e.split, e.amount, e.amount, order) || []);
     mine[e.currency] = (mine[e.currency] || 0) + sign * ((e.by === g.me ? e.amount : 0) - (owed[g.me] || 0));
   }
@@ -291,6 +373,6 @@ function balancesPart(g, net, plan) {
     h("h2", {}, "Everyone"),
     card(people.map(person)),
     currencies.length > 1 && net[g.me] !== 0 && [h("h2", {}, "Your balance by currency"), card(currencies.map(inCurrency))],
-    spent > 0 && [h("h2", {}, "Spent"), card(field("The group", amount(spent)), field("Your part", amount(part)))],
+    total > 0 && [h("h2", {}, "Spent"), card(field("The group", amount(total)), field("Your part", amount(part)))],
   );
 }

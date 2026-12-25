@@ -17,9 +17,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
 use crate::fx::Fx;
-use crate::model::{Done, Entry, MAX_MEMBERS, Refused, line, no};
+use crate::model::{Done, Entry, MAX_ENTRIES, MAX_MEMBERS, Refused, line, no};
 
-fn hash(key: &str) -> String {
+pub(crate) fn hash(key: &str) -> String {
     hex(&Sha256::digest(key.as_bytes()))
 }
 
@@ -45,6 +45,7 @@ CREATE INDEX IF NOT EXISTS seats_grp ON seats(grp);
 CREATE TABLE IF NOT EXISTS entries(grp TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, id TEXT NOT NULL, rev INTEGER NOT NULL,
   gone INTEGER NOT NULL DEFAULT 0, doc TEXT NOT NULL, PRIMARY KEY(grp, id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS entries_rev ON entries(grp, rev);
+CREATE INDEX IF NOT EXISTS entries_next ON entries(json_extract(doc, '$.repeat.next')) WHERE json_extract(doc, '$.repeat.next') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS history(grp TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, entry TEXT NOT NULL, rev INTEGER NOT NULL,
   at INTEGER NOT NULL, person INTEGER NOT NULL, gone INTEGER NOT NULL, doc TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tricounts(grp TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE, key TEXT NOT NULL,
@@ -175,6 +176,22 @@ pub(crate) fn entries(tx: &Connection, group: &str) -> Done<Vec<Entry>> {
     let mut q = tx.prepare("SELECT doc FROM entries WHERE grp = ?1 AND gone = 0")?;
     let v = q.query_map([group], |r| r.get::<_, String>(0))?.flatten().filter_map(|d| serde_json::from_str(&d).ok()).collect();
     Ok(v)
+}
+
+/// An entry, also one that was deleted: as it was then.
+pub(crate) fn entry(tx: &Connection, group: &str, id: &str) -> Done<Option<Entry>> {
+    let doc: Option<String> = tx.query_row("SELECT doc FROM entries WHERE grp = ?1 AND id = ?2", [group, id], |r| r.get(0)).optional()?;
+    Ok(doc.and_then(|d| serde_json::from_str(&d).ok()))
+}
+
+/// An entry that isn't deleted.
+pub(crate) fn live(tx: &Connection, group: &str, id: &str) -> Done<Option<Entry>> {
+    let gone = tx.query_row("SELECT gone FROM entries WHERE grp = ?1 AND id = ?2", [group, id], |r| r.get(0)).optional()?;
+    if gone == Some(false) { entry(tx, group, id) } else { Ok(None) }
+}
+
+pub(crate) fn is_full(tx: &Connection, group: &str) -> Done<bool> {
+    Ok(tx.query_row("SELECT count(*) FROM entries WHERE grp = ?1", [group], |r| r.get::<_, i64>(0))? >= MAX_ENTRIES)
 }
 
 pub(crate) fn bump(tx: &Transaction, group: &str) -> Done<i64> {

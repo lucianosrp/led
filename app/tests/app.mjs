@@ -148,6 +148,60 @@ step("what the bank charged counts, to the cent", async () => {
   assert.deepEqual([sake.total, sake.rate_src], [51234, "manual"]);
 });
 
+step("the rent comes back by itself", async () => {
+  await tap(ann, /Rent/);
+  await ann.getByLabel("Repeat").selectOption("month");
+  const next = await ann.locator("dialog").getByText("It adds itself again").innerText();
+  assert.match(next, /Next: \w+, \d+ \w+/);
+  await submit(ann);
+  await isShut(ann);
+  await says(ann, /You paid · every month/);
+  await allSent(ann);
+  const rent = Object.values((await group(ann)).entries).find((e) => e.title === "Rent");
+  assert.equal(rent.repeat.on, Number(rent.date.slice(8)));
+  // another change leaves it as it is
+  await tap(ann, /Rent/);
+  await ann.getByLabel("Title").fill("Rent and heating");
+  await submit(ann);
+  await isShut(ann);
+  await allSent(ann);
+  assert.deepEqual((await group(ann)).entries[rent.id].repeat, rent.repeat);
+  await tap(ann, /Rent/);
+  await ann.getByLabel("Repeat").selectOption("");
+  await ann.getByLabel("Title").fill("Rent");
+  await submit(ann);
+  await isShut(ann);
+  await until("it doesn't come back any more", ann, (g) => !g.entries[rent.id].wait && !g.entries[rent.id].repeat);
+});
+
+step("the search answers with every key, and back leaves it", async () => {
+  const inDollars = () => ann.locator("dialog .ccy select").selectOption("HKD");
+  for (let i = 0; i < 8; i++) await add(ann, String(40 + i), "Café No " + i, inDollars);
+  await tap(ann, "Search");
+  assert.equal(await ann.evaluate(() => document.activeElement.id), "find", "ready to type");
+  await ann.keyboard.type("cafe 45");
+  assert.equal(await ann.locator("#app .row").count(), 1);
+  assert.match(await ann.locator("h2").first().innerText(), /1 found\s+HK\$45\.00, your part HK\$30\.49/);
+  await tap(ann, /Café No 5/);
+  await ann.getByLabel("Amount", { exact: true }).fill("55");
+  await submit(ann);
+  await isShut(ann);
+  await says(ann, "Nothing matches.");
+  await ann.locator("#find").fill("bo");
+  assert.ok((await ann.locator("#app .row").count()) > 1, "what Bo paid");
+  await ann.reload();
+  await ann.locator("#find").fill("museum");
+  await says(ann, "Museum");
+  await tap(ann, "Back");
+  await says(ann, "Add expense");
+  await tap(ann, "All groups");
+  await tap(ann, "Search");
+  await ann.locator("#find").fill("taxi");
+  await says(ann, /Taxi/);
+  await ann.goBack();
+  await tap(ann, /Our flat/);
+});
+
 step("settling up", async () => {
   await tap(ann, "Balances");
   await tap(ann, "Mark paid");
@@ -172,6 +226,10 @@ step("a desk: both columns, and keys", async () => {
   await desk.locator("dialog").waitFor();
   await desk.keyboard.press("Escape");
   await isShut(desk);
+  await desk.keyboard.press("/");
+  await desk.keyboard.type("museum");
+  await desk.locator("main").getByText("1 found").waitFor();
+  assert.equal(await desk.locator("aside .row").count(), 1, "the groups stay beside it");
   await desk.context().close();
 });
 

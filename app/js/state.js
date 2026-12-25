@@ -16,7 +16,7 @@ function read() {
 export const saved = Object.assign({ key: null, name: "", groups: {}, queue: [], rates: null, ratesAt: 0, recent: [], hint: 0 }, read());
 
 // gone when the page closes. `out`: the server doesn't know this device (any more)
-export const ui = { started: false, offline: false, out: false, joining: null, find: "", shown: 120 };
+export const ui = { started: false, offline: false, out: false, joining: null, find: "", found: 0, shown: 120 };
 
 // what the page does when something changed, and to say something
 export const on = { draw() {}, say() {} };
@@ -55,6 +55,20 @@ export function nets(g) {
   const n = Object.fromEntries(g.members.map((m) => [m.id, 0]));
   for (const e of list(g)) for (const [m, v] of Object.entries(effect(e))) n[m] = (n[m] || 0) + v;
   return n;
+}
+
+// What these came to, and my part of it: [group, entry] pairs. Paying each other
+// back isn't spending.
+export function spent(all) {
+  let total = 0;
+  let part = 0;
+  for (const [g, e] of all) {
+    if (e.kind === "payment") continue;
+    const sign = e.kind === "income" ? -1 : 1;
+    total += sign * e.total;
+    part += sign * (e.owed[g.me] || 0);
+  }
+  return { total, part };
 }
 
 // how many `to` one `from` is, by the latest rates here; 0 when that isn't known

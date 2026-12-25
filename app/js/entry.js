@@ -1,6 +1,7 @@
 // The form that adds or changes an entry.
 
-import { card, choice, dot, face, field, h, iso, label, link, money, note, plain, title } from "./look.js";
+import { upcoming } from "./days.js";
+import { EVERY, card, choice, dayName, dot, face, field, h, iso, label, link, money, note, plain, title } from "./look.js";
 import { convert, digits, parts, toMinor } from "./money.js";
 import { chip, complaint, foot, sheet, shut, toast } from "./sheet.js";
 import { guess, here, id, list, name, saved, you } from "./state.js";
@@ -10,15 +11,15 @@ const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object
 
 // the currency I used last in this group: on a trip it is the next one too
 function latest(g) {
-  const mine = list(g).filter((e) => e.added_by === g.me && e.kind !== "payment");
+  const mine = list(g).filter((e) => e.added_by === g.me && e.kind !== "payment" && !e.auto);
   return mine.sort((a, b) => b.added_at - a.added_at)[0]?.currency || g.currency;
 }
 
 // an entry as it is sent, without what the server adds
 function draft(e) {
-  const { id, kind, title, note, amount, currency, date, by, split, rate, rate_src } = e;
+  const { id, kind, title, note, amount, currency, date, by, split, rate, rate_src, repeat } = e;
   const own = rate_src === "manual" ? { rate, rate_src } : {};
-  return { id, kind, title, note: note || "", amount, currency, date, by, split, ...own };
+  return { id, kind, title, note: note || "", amount, currency, date, by, split, repeat: repeat || null, ...own };
 }
 
 // What the form starts with: the entry, or what is usual here.
@@ -90,14 +91,36 @@ export function entrySheet(g, e, start) {
     value: e?.title || "",
     oninput: showFace,
   });
-  const date = h("input", { type: "date", "aria-label": "Date", max: "2100-01-01", value: e?.date || iso(new Date()), onchange: numbers });
+  const today = iso(new Date());
+  const onDay = () => {
+    numbers();
+    showNext();
+  };
+  const date = h("input", { type: "date", "aria-label": "Date", max: "2100-01-01", value: e?.date || today, onchange: onDay });
+  const often = ([k, text]) => h("option", { value: k }, text[0].toUpperCase() + text.slice(1));
+  const every = h("select", { "aria-label": "Repeat", onchange: showNext }, [["", "never"], ...Object.entries(EVERY)].map(often));
+  every.value = e?.repeat?.every || "";
   const emoji = h("span");
   const why = complaint();
-  const [kinds, rate, payer, forWho] = [h("div"), h("div"), h("div"), h("div")];
+  const [kinds, rate, later, payer, forWho] = [h("div"), h("div"), h("div"), h("div"), h("div")];
   const minor = () => toMinor(amount.value, f.ccy) || 0;
 
   function showFace() {
     emoji.textContent = face({ kind: f.kind, title: what.value });
+  }
+
+  // How it comes back, as the server wants it. The days stay as they were
+  // unless this or the date was changed.
+  function repeat() {
+    if (!every.value) return null;
+    const day = date.value || today;
+    if (e?.repeat?.every === every.value && e.date === day) return e.repeat;
+    return { every: every.value, next: upcoming(day, every.value, today) };
+  }
+
+  function showNext() {
+    const r = repeat();
+    later.replaceChildren(r ? note(`It adds itself again. Next: ${dayName(r.next)}.`) : "");
   }
 
   // ---- what changes with every key: the rate, and each one's part
@@ -273,9 +296,10 @@ export function entrySheet(g, e, start) {
       note: e?.note || "",
       amount: total,
       currency: f.ccy,
-      date: date.value || iso(new Date()),
+      date: date.value || today,
       by: f.by,
       split: s,
+      repeat: repeat(),
     };
     if (foreign && f.hand) Object.assign(entry, { rate: f.hand, rate_src: "manual" });
     saved.recent = [f.ccy, ...saved.recent.filter((c) => c !== f.ccy)].slice(0, 4);
@@ -285,11 +309,13 @@ export function entrySheet(g, e, start) {
 
   // whose it is, and taking it away
   function origin() {
-    const from = /^t[0-9a-f]{32}$/.test(e.id) ? "From Tricount" : `Added by ${you(g, e.added_by)}`;
+    const from = e.auto ? "Added by itself" : /^t[0-9a-f]{32}$/.test(e.id) ? "From Tricount" : `Added by ${you(g, e.added_by)}`;
     const remove = link("Delete", () => {
       change({ op: "del_entry", group: g.id, entry: e.id });
       shut();
-      toast("Deleted", "Undo", () => change({ op: "put_entry", group: g.id, entry: draft(e) }));
+      toast(e.repeat ? "Deleted, and it won't come again" : "Deleted", "Undo", () =>
+        change({ op: "put_entry", group: g.id, entry: draft(e) }),
+      );
     });
     remove.classList.add("bad");
     return h("div", {}, note(from + (e.changed_by ? `, changed by ${you(g, e.changed_by)}` : "") + "."), remove);
@@ -301,12 +327,13 @@ export function entrySheet(g, e, start) {
     numbers();
   });
   const heading = !e ? "Add to " + g.name : e.kind === "payment" ? "Payment" : title(e);
-  const facts = card(h("div.field.left", {}, emoji, what), field("Date", date));
+  const facts = card(h("div.field.left", {}, emoji, what), field("Date", date), field("Repeat", every));
   sheet(
     heading,
-    [kinds, h("div.money", {}, ccy, amount), rate, facts, payer, forWho, e && origin(), why, foot(e ? "Save" : "Add")],
+    [kinds, h("div.money", {}, ccy, amount), rate, facts, later, payer, forWho, e && origin(), why, foot(e ? "Save" : "Add")],
     submit,
   );
   choices();
+  showNext();
   if (!e && !start) amount.focus();
 }

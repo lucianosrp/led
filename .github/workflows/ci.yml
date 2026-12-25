@@ -27,8 +27,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - name: The app's sums and its queue
-        run: node --test app/tests/money.test.mjs app/tests/sync.test.mjs
+      - name: The app's sums, its queue and its search
+        run: node --test app/tests/*.test.mjs
       - name: The app in a browser
         run: |
           cargo build --locked -p led-server

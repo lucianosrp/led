@@ -28,6 +28,7 @@ const PATHS = {
   more: "M5 12h.01M12 12h.01M19 12h.01",
   share: "M12 15V4M8 7.5L12 3.5l4 4M6 11H5v9h14v-9h-1",
   plus: "M12 5v14M5 12h14",
+  find: "M11 18a7 7 0 100-14 7 7 0 000 14zM20.5 20.5L16 16",
   me: "M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20a7.5 7.5 0 0115 0",
 };
 
@@ -103,6 +104,11 @@ export function big(v, ccy) {
 
 export const iso = (d) => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
+// making one of these takes longer than using it a hundred times
+const written = { weekday: "short", day: "numeric", month: "long" };
+const thisYear = new Intl.DateTimeFormat(undefined, written);
+const otherYear = new Intl.DateTimeFormat(undefined, { ...written, year: "numeric" });
+
 export function dayName(day) {
   const now = new Date();
   const yesterday = new Date(now);
@@ -110,8 +116,7 @@ export function dayName(day) {
   if (day === iso(now)) return "Today";
   if (day === iso(yesterday)) return "Yesterday";
   const d = new Date(day + "T12:00:00");
-  const year = d.getFullYear() === now.getFullYear() ? undefined : "numeric";
-  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "long", year });
+  return (d.getFullYear() === now.getFullYear() ? thisYear : otherYear).format(d);
 }
 
 // ---- faces ---------------------------------------------------------------------
@@ -187,6 +192,9 @@ export function face(e) {
 
 export const ownFace = (g) => g.name.match(/\p{Extended_Pictographic}/u)?.[0];
 export const groupFace = (g) => g.emoji || ownFace(g) || fits(GROUPS, g.name) || "👥";
+
+// how often an entry comes back
+export const EVERY = { week: "every week", fortnight: "every 2 weeks", month: "every month", year: "every year" };
 
 // an entry's title without the emoji it starts with, which is shown as its face
 export function title(e) {
