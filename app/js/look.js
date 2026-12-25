@@ -14,7 +14,7 @@ export function h(tag, props, ...kids) {
     if (v == null || v === false) continue;
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else if (k === "value") el.value = v;
-    else if (k === "bg") el.style.background = v;
+    else if (k === "css") Object.assign(el.style, v);
     else el.setAttribute(k, v === true ? "" : v);
   }
   const there = kids.flat(9).filter((k) => k != null && k !== false);
@@ -24,6 +24,7 @@ export function h(tag, props, ...kids) {
 
 const PATHS = {
   back: "M15 5l-7 7 7 7",
+  next: "M9 5l7 7-7 7",
   close: "M6 6l12 12M18 6L6 18",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   share: "M12 15V4M8 7.5L12 3.5l4 4M6 11H5v9h14v-9h-1",
@@ -126,7 +127,7 @@ const COLORS = ["#3a6ea5", "#b4562f", "#5f7d2e", "#8a4f9e", "#0f7f86", "#a8485f"
 // the i-th person's first letter, in their colour
 export function letter(i, name, small) {
   const first = [...name.trim()][0]?.toUpperCase() || "?";
-  return h("span.dot" + (small ? ".s" : ""), { bg: COLORS[Math.max(0, i) % COLORS.length], "aria-hidden": "true" }, first);
+  return h("span.dot" + (small ? ".s" : ""), { css: { background: COLORS[Math.max(0, i) % COLORS.length] }, "aria-hidden": "true" }, first);
 }
 
 export function dot(g, m, small) {

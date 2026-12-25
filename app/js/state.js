@@ -16,7 +16,18 @@ function read() {
 export const saved = Object.assign({ key: null, name: "", groups: {}, queue: [], rates: null, ratesAt: 0, recent: [], hint: 0 }, read());
 
 // gone when the page closes. `out`: the server doesn't know this device (any more)
-export const ui = { started: false, offline: false, out: false, joining: null, find: "", found: 0, shown: 120 };
+export const ui = {
+  started: false,
+  offline: false,
+  out: false,
+  joining: null,
+  find: "",
+  found: 0,
+  shown: 120,
+  column: null,
+  back: 0,
+  largest: 10,
+};
 
 // what the page does when something changed, and to say something
 export const on = { draw() {}, say() {} };

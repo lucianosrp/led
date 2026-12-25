@@ -245,7 +245,7 @@ export function groupSheet(g) {
     [
       card(line(called), field("Emoji", emoji), field("Currency", currencies)),
       label("People"),
-      card(people.map(person), line(h("span.dot.s", { bg: "var(--mute)" }, "+"), fresh)),
+      card(people.map(person), line(h("span.dot.s", { css: { background: "var(--mute)" } }, "+"), fresh)),
       label("New expenses are split"),
       usual,
       g.tricount && tricountSettings(g),
