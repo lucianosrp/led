@@ -4,7 +4,7 @@
 
 [package]
 name = "led-server"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 description = "Shared expenses for friends: one small server with a web page that installs like an app."
 license = "MIT"

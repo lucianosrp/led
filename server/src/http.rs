@@ -259,19 +259,22 @@ impl App {
     }
 
     /// A person's groups for another program that only reads. It gets no links,
-    /// so what it keeps lets nobody in.
+    /// so what it keeps lets nobody in, and the decimals each currency has.
     fn groups(&self, a: &Ask, me: &Me) -> Reply {
         let asked = a.path.split_once('?').map_or("", |q| q.1);
         let since = asked.split('&').filter_map(|p| p.split_once('=')).filter_map(|(g, r)| Some((g.to_string(), r.parse().ok()?))).collect();
         self.store.want_tricounts(me.id);
         match self.store.changes(me, &since) {
             Ok((mut groups, gone)) => {
+                let mut digits = BTreeMap::new();
                 for g in groups.iter_mut().filter_map(Value::as_object_mut) {
-                    let digits = g["currency"].as_str().map(money::digits);
                     g.remove("token");
-                    g.insert("digits".into(), json!(digits));
+                    let of_entries = g["entries"].as_array().into_iter().flatten().filter_map(|e| e["currency"].as_str());
+                    for c in g["currency"].as_str().into_iter().chain(of_entries) {
+                        digits.entry(c.to_string()).or_insert_with(|| money::digits(c));
+                    }
                 }
-                Reply::json(&json!({"name": me.name, "groups": groups, "gone": gone}))
+                Reply::json(&json!({"name": me.name, "groups": groups, "gone": gone, "digits": digits}))
             }
             Err(e) => {
                 eprintln!("[groups] {e:#}");
@@ -512,7 +515,8 @@ mod tests {
         assert_eq!(get(None, "").0, 401);
         let (status, v) = get(Some(&ann), "");
         let g = &v["groups"][0];
-        assert_eq!((status, g["net"]["aaaa"].clone(), g["digits"].clone(), g["me"].clone()), (200, json!(500), json!(0), json!("aaaa")));
+        assert_eq!((status, g["net"]["aaaa"].clone(), g["me"].clone()), (200, json!(500), json!("aaaa")));
+        assert_eq!(v["digits"], json!({"JPY": 0}), "how to read its whole units");
         assert_eq!(g["entries"][0]["title"], "Dinner");
         assert!(g.get("token").is_none() && !v.to_string().contains(&ann), "nothing in it lets anyone in");
         let (_, v) = get(Some(&ann), &format!("?trip={}&old=3&x", g["rev"]));
