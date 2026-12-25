@@ -1,0 +1,37 @@
+{
+  "allocate": [
+    { "total": 100, "weights": [1, 1, 1], "parts": [34, 33, 33] },
+    { "total": 200, "weights": [1, 1, 1], "parts": [67, 67, 66] },
+    { "total": 1, "weights": [1, 1], "parts": [1, 0] },
+    { "total": 1000, "weights": [677500, 322500], "parts": [678, 322] },
+    { "total": 999, "weights": [2, 1, 0], "parts": [666, 333, 0] },
+    { "total": 10, "weights": [0, 0], "parts": [0, 0] },
+    { "total": 9999999999999, "weights": [10000000000, 3, 1], "parts": [9999999995999, 3000, 1000] }
+  ],
+  "convert": [
+    { "amount": 320000, "rate": 0.0494, "from": "JPY", "to": "HKD", "is": 1580800 },
+    { "amount": 1050, "rate": 8.3825, "from": "EUR", "to": "HKD", "is": 8802 },
+    { "amount": 8802, "rate": 20.6635, "from": "HKD", "to": "JPY", "is": 1819 },
+    { "amount": 12345, "rate": 1, "from": "KWD", "to": "USD", "is": 1235 },
+    { "amount": 1, "rate": 0.001, "from": "USD", "to": "EUR", "is": 0 }
+  ],
+  "split": [
+    { "amount": 3200, "total": 16000, "order": ["a", "b"], "split": { "mode": "shares", "of": { "a": 2, "b": 1 } }, "parts": [["a", 10667], ["b", 5333]] },
+    { "amount": 1000, "total": 777, "order": ["a", "b"], "split": { "mode": "exact", "of": { "a": 250, "b": 750 } }, "parts": [["a", 194], ["b", 583]] },
+    { "amount": 1000, "order": ["a", "b", "c"], "split": { "mode": "equal", "of": { "c": 1, "a": 1, "b": 1 } }, "parts": [["a", 334], ["b", 333], ["c", 333]] },
+    { "amount": 1000, "order": ["a", "b", "c"], "split": { "mode": "equal", "of": { "b": 1 } }, "parts": [["b", 1000]] },
+    { "amount": 1870000, "order": ["a", "b"], "split": { "mode": "shares", "of": { "a": 67.75, "b": 32.25 } }, "parts": [["a", 1266925], ["b", 603075]] },
+    { "amount": 1000, "order": ["a", "b"], "split": { "mode": "exact", "of": { "a": 250, "b": 750 } }, "parts": [["a", 250], ["b", 750]] },
+    { "amount": 1000, "order": ["a", "b"], "split": { "mode": "exact", "of": { "a": 250, "b": 700 } }, "parts": null },
+    { "amount": 1000, "order": ["a", "b"], "split": { "mode": "shares", "of": { "a": 0, "b": 0 } }, "parts": null },
+    { "amount": 1000, "order": ["a", "b"], "split": { "mode": "equal", "of": {} }, "parts": null },
+    { "amount": 1000, "order": ["a", "b"], "split": { "mode": "equal", "of": { "z": 1 } }, "parts": null }
+  ],
+  "settle": [
+    { "net": { "a": 0, "b": 0 }, "pay": [] },
+    { "net": { "a": 50, "b": -50 }, "pay": [["b", "a", 50]] },
+    { "net": { "a": 30, "b": 70, "c": -70, "d": -30 }, "pay": [["c", "b", 70], ["d", "a", 30]] },
+    { "net": { "a": 100, "b": -60, "c": -40 }, "pay": [["b", "a", 60], ["c", "a", 40]] },
+    { "net": { "a": -90, "b": 50, "c": 50, "d": -10 }, "pay": [["a", "b", 50], ["a", "c", 40], ["d", "c", 10]] }
+  ]
+}

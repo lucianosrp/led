@@ -1,0 +1,18 @@
+[package]
+name = "led-core"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "What led's terminal tool and its server share: money, days, exchange rates and reading a Tricount."
+publish = false
+
+[features]
+# a made-up Tricount for other crates' tests
+fixtures = []
+
+[dependencies]
+anyhow.workspace = true
+getrandom = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }

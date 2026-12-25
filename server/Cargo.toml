@@ -1,0 +1,20 @@
+[package]
+name = "led-server"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Shared expenses for friends: one small server with a web page that installs like an app."
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+flate2 = "1"
+led-core.workspace = true
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2 = "0.10"
+tiny_http = "0.12"
+
+[dev-dependencies]
+led-core = { workspace = true, features = ["fixtures"] }

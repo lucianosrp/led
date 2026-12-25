@@ -1,1 +1,4 @@
 /target
+/led-data
+/server/led-data
+/node_modules

@@ -1,0 +1,21 @@
+[package]
+name = "led"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Shared expenses from the terminal."
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }
+led-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt", "macros"] }
+turso = { version = "0.8", default-features = false }
+# turso's cipher in plain Rust: its C version only builds with AVX-512 switched on
+aegis = { version = "0.9", features = ["pure-rust"] }
+
+[dev-dependencies]
+led-core = { workspace = true, features = ["fixtures"] }
