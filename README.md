@@ -5,16 +5,18 @@ tap their name, and that's it: no account, no app store, no ads.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="app/screenshots/dark.webp">
-  <img src="app/screenshots/light.webp" alt="Four screens of led on a phone: all groups, the expenses of a trip to Japan, adding an expense in yen, and who pays whom to settle up">
+  <img src="app/screenshots/light.webp" alt="Five screens of led on a phone: all groups, the expenses of a trip to Japan, adding an expense in yen, who pays whom to settle up, and what a flat spent each month">
 </picture>
 
 - **Any currency.** An expense in yen stays in yen and counts at that day's rate. Or type what your bank really charged.
 - **Any split.** Equally, by shares, by amount, or the group's usual split: 60/40 on the rent, without typing it each time.
 - **Settle up** in the fewest payments.
+- **See what it costs.** A chart of what the group spent each month, or each day of a trip, with your part of it. Tap a month
+  for its largest expenses.
 - **The rent adds itself.** Set an expense to repeat every week, two weeks, month or year.
 - **Search as you type.** `rent december`, `sushi bo` or `18,700`, in one group or all of them, with what it came to.
 - **Works offline.** Add an expense on the plane, and it is sent when you land.
-- **Light.** The whole app is one download of 24 KB, and opens at once.
+- **Light.** The whole app is one download of 26 KB, and opens at once.
 - **Yours.** The data is one file on your server. The app loads nothing from other sites and tracks nobody. Export to CSV at any time.
 
 ## On your phone

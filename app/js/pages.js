@@ -1,4 +1,4 @@
-// The pages: all my groups, one group with its expenses and balances, and the search.
+// The pages: all my groups, one group with its expenses, spending and balances, and the search.
 
 import { entrySheet } from "./entry.js";
 import { finder, readAll } from "./find.js";
@@ -13,7 +13,6 @@ import {
   dayName,
   dot,
   face,
-  field,
   groupFace,
   h,
   icon,
@@ -28,6 +27,7 @@ import {
 } from "./look.js";
 import { doorPage, installHint, joinPage, meSheet } from "./me.js";
 import { parts, settle } from "./money.js";
+import { spendingPart } from "./spending.js";
 import { effect, here, list, name, nets, on, overall, saved, spent, ui, you } from "./state.js";
 
 // a list and a group beside it
@@ -36,19 +36,20 @@ const PAGE = 120;
 // more than fit on a phone, and few enough to draw between two keys
 const FOUND = 40;
 
-// #/g/ID for a group's expenses, #/g/ID/b for its balances, #/g/ID/find and #/find
-// to search it or everything, else all groups
+// #/g/ID for a group's expenses, #/g/ID/s for what it spends, #/g/ID/b for its balances,
+// #/g/ID/find and #/find to search it or everything, else all groups
 export function route() {
-  const [, id, tab] = location.hash.match(/^#\/(?:g\/([\w-]+)\/?)?(b|find)?$/) || [];
-  return { g: saved.groups[id], balances: tab === "b", finding: tab === "find" };
+  const [, id, tab] = location.hash.match(/^#\/(?:g\/([\w-]+)\/?)?(s|b|find)?$/) || [];
+  return { g: saved.groups[id], tab };
 }
 const path = (g, tab) => "#/" + [g && "g/" + g.id, tab].filter(Boolean).join("/");
-export function goTo(g, balances) {
-  location.hash = path(g, balances && "b");
+export function goTo(g, tab) {
+  Object.assign(ui, { column: null, back: 0, largest: 10 });
+  location.hash = path(g, tab);
 }
 // All in the same tap: an iPhone shows its keyboard for nothing else.
 export function goFind(g, query = "") {
-  if (route().finding && !query) return $("#find").focus();
+  if (route().tab === "find" && !query) return $("#find").focus();
   Object.assign(ui, { find: query, found: FOUND });
   history.pushState({ find: 1 }, "", path(g, "find"));
   scrollTo(0, 0);
@@ -60,11 +61,11 @@ export function draw() {
   const app = $("#app");
   if (ui.joining) return app.replaceChildren(joinPage());
   if (!saved.key || ui.out) return app.replaceChildren(doorPage());
-  const { g, balances, finding } = route();
+  const { g, tab } = route();
   document.title = g ? g.name + " · led" : "led";
   // the search keeps its cursor
   const typing = document.activeElement?.id === "find" ? document.activeElement.selectionStart : null;
-  const page = finding ? findPage(g) : g && groupPage(g, balances);
+  const page = tab === "find" ? findPage(g) : g && groupPage(g, tab);
   if (wide.matches) {
     const main = page || h("div.empty", {}, h("img", { src: "/icon-192.png", alt: "" }), "Choose a group");
     app.replaceChildren(h("div.two", {}, h("aside", {}, homePage(g)), h("main", {}, main)));
@@ -145,7 +146,7 @@ function homePage(open) {
 
 // ---- one group -------------------------------------------------------------------
 
-function groupPage(g, balances) {
+function groupPage(g, tab) {
   const net = nets(g);
   const plan = settle(net);
   const mine = net[g.me] || 0;
@@ -169,9 +170,11 @@ function groupPage(g, balances) {
   );
   const state = mine > 0 ? "You get back" : mine < 0 ? "You owe" : all.length ? "You're settled" : "Nothing yet";
   const tabs = [
-    [false, "Expenses"],
-    [true, "Balances"],
+    [undefined, "Expenses"],
+    ["s", "Spending"],
+    ["b", "Balances"],
   ];
+  const part = { s: () => spendingPart(g), b: () => balancesPart(g, net, plan) }[tab] || (() => expensesPart(g, all));
   return h(
     "div",
     {},
@@ -184,8 +187,8 @@ function groupPage(g, balances) {
         {},
         offlineNote(),
         tricountNote(g),
-        choice(tabs, balances, (v) => goTo(g, v)),
-        balances ? balancesPart(g, net, plan) : expensesPart(g, all),
+        choice(tabs, tab, (v) => goTo(g, v)),
+        part(),
       ),
     ),
     addButton("Add expense", () => entrySheet(g)),
@@ -224,7 +227,7 @@ function byDay(all, shown, more, isMixed) {
       ofDay = h("div.card.list");
       box.append(h("h2", {}, dayName(day)), ofDay);
     }
-    ofDay.append(entryRow(g, e, isMixed));
+    ofDay.append(entryRow(g, e, isMixed && g.name));
   }
   if (all.length > shown) box.append(h("button.go.quiet.wide", { onclick: more }, `Show ${all.length - shown} older`));
   return box;
@@ -318,13 +321,14 @@ function noExpenses(g) {
   );
 }
 
-function entryRow(g, e, isMixed) {
+// `where` says which group or day it is from, when the page around it doesn't
+export function entryRow(g, e, where) {
   const v = effect(e)[g.me] || 0;
   const isMine = g.me in e.owed || e.by === g.me;
   const paid =
     `${you(g, e.by)} ${e.kind === "income" ? "received" : "paid"}` + (e.currency === g.currency ? "" : " " + money(e.amount, e.currency));
   const text = e.kind === "payment" ? `${you(g, e.by)} → ${you(g, Object.keys(e.owed)[0])}` : paid;
-  const more = [text, EVERY[e.repeat?.every], isMixed && g.name].filter(Boolean);
+  const more = [text, EVERY[e.repeat?.every], where].filter(Boolean);
   const mine = h("div.small.num." + tone(v), {}, v ? signed(v, g.currency) : isMine ? "even" : "not you");
   return h(
     "button.row" + (e.wait ? ".wait" : ""),
@@ -338,7 +342,6 @@ function entryRow(g, e, isMixed) {
 }
 
 function balancesPart(g, net, plan) {
-  const { total, part } = spent(list(g).map((e) => [g, e]));
   // my side in each currency it was paid in
   const mine = {};
   const order = g.members.map((m) => m.id);
@@ -365,7 +368,6 @@ function balancesPart(g, net, plan) {
     const text = h("span.grow.mute.small", {}, v > 0 ? "you get back" : "you owe");
     return h("div.row", {}, h("span.face.num.code", {}, c), text, h("b.num." + tone(v), {}, signed(v, c)));
   };
-  const amount = (v) => h("b.num.grow.r", {}, money(v, g.currency));
   return h(
     "div",
     {},
@@ -373,6 +375,5 @@ function balancesPart(g, net, plan) {
     h("h2", {}, "Everyone"),
     card(people.map(person)),
     currencies.length > 1 && net[g.me] !== 0 && [h("h2", {}, "Your balance by currency"), card(currencies.map(inCurrency))],
-    total > 0 && [h("h2", {}, "Spent"), card(field("The group", amount(total)), field("Your part", amount(part)))],
   );
 }

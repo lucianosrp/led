@@ -51,8 +51,17 @@ await sync([
   entry("snow", "2026-02-09", "", 18000, "CHF", 2, [1], "payment"),
 ]);
 await pause();
+// the flat goes back a year: the bills are higher in winter
+const months = [174, 121, 163, 98, 76, 84, 61, 72, 97, 139].flatMap((bills, i) => [
+  entry("flat", `2026-${String(i + 1).padStart(2, "0")}-01`, "Rent", 165000, "GBP", 1, [60, 40]),
+  entry("flat", `2026-${String(i + 1).padStart(2, "0")}-05`, "Electricity", bills * 100, "GBP", 0, [1, 1]),
+  entry("flat", `2026-${String(i + 1).padStart(2, "0")}-16`, "Groceries", 21000 + ((i * 7) % 5) * 4300, "GBP", 0, [1, 1]),
+  entry("flat", `2026-${String(i + 1).padStart(2, "0")}-28`, "", 82000 + bills * 13, "GBP", 0, [0, 1], "payment"),
+]);
 await sync([
   group("flat", "Flat 12B", "🏠", "GBP", ["Ann", "Bo"]),
+  ...months,
+  entry("flat", "2026-04-11", "Sofa", 64000, "GBP", 1, [1, 1]),
   entry("flat", "2026-11-01", "Rent", 165000, "GBP", 1, [60, 40]),
   entry("flat", "2026-11-03", "Groceries", 6480, "GBP", 0, [1, 1]),
   entry("flat", "2026-11-05", "Electricity", 7260, "GBP", 0, [1, 1]),
@@ -93,6 +102,10 @@ async function shots(colorScheme) {
   await shot();
   await page.keyboard.press("Escape");
   await tap("Balances");
+  await shot();
+  await tap("All groups");
+  await tap(/Flat 12B/);
+  await tap("Spending");
   await shot();
   return pictures;
 }

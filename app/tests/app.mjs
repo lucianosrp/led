@@ -202,6 +202,34 @@ step("the search answers with every key, and back leaves it", async () => {
   await tap(ann, /Our flat/);
 });
 
+step("what each day came to", async () => {
+  await tap(ann, "Spending");
+  await says(ann, /^Since \d/);
+  const values = async () => (await ann.locator("#app .field").allInnerTexts()).map((t) => t.replace(/\s+/g, " "));
+  const all = await values();
+  assert.match(all[0], /^The group HK\$/);
+  const rent = Object.values((await group(ann)).entries).find((e) => e.title === "Rent");
+  // everything so far is of one day, which draws nothing to compare
+  assert.equal(await ann.locator(".chart").count(), 0);
+  await tap(ann, /Rent/);
+  await ann.getByLabel("Date").fill("2025-12-25");
+  await submit(ann);
+  await isShut(ann);
+  assert.ok((await ann.locator(".chart button").count()) >= 12, "a year at a time");
+  while (!(await ann.getByRole("button", { name: /^December 2025/ }).count())) await tap(ann, "Earlier");
+  await tap(ann, /^December 2025/);
+  assert.deepEqual(await values(), ["The group HK$18,700.00", "Your part HK$12,669.25"]);
+  assert.equal(await ann.locator("#app .row").count(), 1);
+  // the same one again shows all of them
+  await tap(ann, /^December 2025/);
+  assert.deepEqual(await values(), all);
+  await tap(ann, /Rent/);
+  await ann.getByLabel("Date").fill(rent.date);
+  await submit(ann);
+  await isShut(ann);
+  await allSent(ann);
+});
+
 step("settling up", async () => {
   await tap(ann, "Balances");
   await tap(ann, "Mark paid");
