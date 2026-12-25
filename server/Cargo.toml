@@ -1,0 +1,29 @@
+# Its own workspace: the terminal tool next door sets CFLAGS for AVX-512, which
+# this server must not inherit (it runs on small home servers).
+[workspace]
+
+[package]
+name = "led-server"
+version = "0.2.0"
+edition = "2024"
+description = "Shared expenses for friends: one small server with a web page that installs like an app."
+license = "MIT"
+repository = "https://github.com/lucianosrp/led"
+publish = false
+
+[dependencies]
+anyhow = "1"
+flate2 = "1"
+getrandom = "0.3"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"

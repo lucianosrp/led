@@ -2,6 +2,9 @@
 
 Fast, async, native Rust CLI for tracking shared expenses between people — like Tricount, but from your terminal.
 
+> **For friends who don't live in a terminal:** [led-server](server/README.md) is the same idea as a small web app that
+> installs on a phone. One link, no accounts. The two don't share data yet.
+
 ## Usage
 
 ```
