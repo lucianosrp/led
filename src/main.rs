@@ -86,15 +86,44 @@ enum Command {
         /// Output format: csv, json, or led
         format: String,
     },
-    /// Import from a Tricount link or key
+    /// Sync with a Tricount: pull, push, remote listing, remote rm
     Tricount {
-        /// Tricount share link or key (e.g. tISWyMCgrIMgFuxudZ)
-        key: String,
+        #[command(subcommand)]
+        action: TricountAction,
     },
     /// Manage aliases: led alias a alice, led alias friends bob carol, led alias list, led alias rm a
     Alias {
         /// Action or alias name: "list", "rm", or alias to set
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum TricountAction {
+    /// Pull expenses from a Tricount into LED (same as old `led tricount <key>`)
+    Pull {
+        /// Tricount share link or key (e.g. tISWyMCgrIMgFuxudZ)
+        key: String,
+    },
+    /// Push local LED expenses to a Tricount (may create duplicates; naive push)
+    Push {
+        /// Tricount share link or key
+        key: String,
+        /// Push only a single LED expense by ID
+        #[arg(long)]
+        id: Option<i64>,
+    },
+    /// List remote Tricount entries with their integer IDs (needed for `rm`)
+    Remote {
+        /// Tricount share link or key
+        key: String,
+    },
+    /// Delete a remote Tricount entry by integer ID
+    Rm {
+        /// Tricount share link or key
+        key: String,
+        /// Remote entry integer ID (from `led tricount remote`)
+        entry_id: i64,
     },
 }
 
@@ -380,26 +409,103 @@ async fn main() -> Result<()> {
                 _ => anyhow::bail!("Unknown format '{}'. Use: csv, json, or led", format),
             }
         }
-        Some(Command::Tricount { key }) => {
-            let lines = tricount::import_tricount(&key).await?;
-            if lines.is_empty() {
-                println!("No expenses found.");
-                return Ok(());
+        Some(Command::Tricount { action }) => match action {
+            TricountAction::Pull { key } => {
+                let lines = tricount::pull_tricount(&key).await?;
+                if lines.is_empty() {
+                    println!("No expenses found.");
+                    return Ok(());
+                }
+                for line in &lines {
+                    println!("{}", line);
+                }
+                println!();
+                if cli.dry_run {
+                    println!("[dry-run] Would import {} expenses.", lines.len());
+                    return Ok(());
+                }
+                if !confirm::confirm(
+                    &format!("Import {} expenses?", lines.len()),
+                    cli.yes,
+                ) {
+                    println!(
+                        "Cancelled. You can save the output above to a file and use `led import`."
+                    );
+                    return Ok(());
+                }
+                batch_import(&conn, &lines).await?;
             }
-            // Print the LED lines so user can review
-            for line in &lines {
-                println!("{}", line);
+            TricountAction::Push { key, id } => {
+                let expenses = match id {
+                    Some(id) => match db::get_expense(&conn, id).await? {
+                        Some(e) => vec![e],
+                        None => {
+                            println!("No expense with ID {}.", id);
+                            return Ok(());
+                        }
+                    },
+                    None => db::list_expenses(&conn).await?,
+                };
+                if expenses.is_empty() {
+                    println!("No local expenses to push.");
+                    return Ok(());
+                }
+                let summary = format!(
+                    "Push {} local LED expense(s) to Tricount (naive — may create duplicates)",
+                    expenses.len()
+                );
+                if cli.dry_run {
+                    println!("[dry-run] Would {}", summary.to_lowercase());
+                    for e in &expenses {
+                        println!("  [{}] {} {:.2} {} \"{}\"", e.id, e.payer, e.amount, e.currency, e.label);
+                    }
+                    return Ok(());
+                }
+                if !confirm::confirm(&summary, cli.yes) {
+                    println!("Cancelled.");
+                    return Ok(());
+                }
+                let report = tricount::push_expenses(&key, &expenses).await?;
+                println!(
+                    "\nPushed: {}, Skipped: {}",
+                    report.pushed.len(),
+                    report.skipped.len()
+                );
+                if !report.skipped.is_empty() {
+                    println!("Skipped:");
+                    for (led_id, reason) in &report.skipped {
+                        println!("  [{}] {}", led_id, reason);
+                    }
+                }
             }
-            println!();
-            if !confirm::confirm(
-                &format!("Import {} expenses?", lines.len()),
-                cli.yes,
-            ) {
-                println!("Cancelled. You can save the output above to a file and use `led import`.");
-                return Ok(());
+            TricountAction::Remote { key } => {
+                let (title, currency, entries) = tricount::list_remote(&key).await?;
+                if entries.is_empty() {
+                    println!("Remote \"{}\" ({}) — no entries", title, currency);
+                    return Ok(());
+                }
+                println!("Remote \"{}\" ({}) — {} entries", title, currency, entries.len());
+                for e in &entries {
+                    println!(
+                        "  [{}] {} paid {:.2} {} for \"{}\" ({})",
+                        e.id, e.payer_name, e.amount, e.currency, e.description, e.date
+                    );
+                }
             }
-            batch_import(&conn, &lines).await?;
-        }
+            TricountAction::Rm { key, entry_id } => {
+                if cli.dry_run {
+                    println!("[dry-run] Would delete remote entry {}.", entry_id);
+                    return Ok(());
+                }
+                let summary = format!("Delete remote Tricount entry {}", entry_id);
+                if !confirm::confirm(&summary, cli.yes) {
+                    println!("Cancelled.");
+                    return Ok(());
+                }
+                tricount::delete_remote(&key, entry_id).await?;
+                println!("Deleted remote entry {}.", entry_id);
+            }
+        },
         Some(Command::Alias { args }) => {
             match args.first().map(|s| s.as_str()) {
                 Some("list") | None => {

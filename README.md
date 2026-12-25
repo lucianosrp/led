@@ -216,16 +216,47 @@ led fx status
 
 Shows stored rate pairs, date ranges, day counts, and database size.
 
-### Importing from Tricount
+### Syncing with Tricount
 
-Import expenses directly from a Tricount shared group:
+LED can both **read from** and **write to** a Tricount shared group. All subcommands accept either a bare share key or a full URL.
+
+**Pull (read-only, imports remote into LED):**
 
 ```
-led tricount tISMCgrIMgFuxudZ
-led tricount https://tricount.com/en/join/tISMCgrIMgFuxudZ
+led tricount pull tISMCgrIMgFuxudZ
+led tricount pull https://tricount.com/en/join/tISMCgrIMgFuxudZ
 ```
 
-Authenticates with the Tricount API, fetches all expenses, converts them to LED format, and shows a preview before importing. Accepts a Tricount share key or full URL.
+Authenticates, fetches all expenses, converts them to LED format, and asks for confirmation before importing locally.
+
+**Push (sends local LED expenses to Tricount):**
+
+```
+led tricount push <key>           # push all local expenses
+led tricount push <key> --id 42   # push only a single LED expense
+```
+
+Each LED expense becomes one new Tricount entry. Participant names are matched to Tricount members case-insensitively (`Luciano` == `luciano`). If a name has no matching member, that expense is skipped and the list of available members is printed. **Naive push**: this does not deduplicate — running it twice creates duplicate entries.
+
+Currency must match the Tricount's currency. Cross-currency push is not supported yet.
+
+**Remote (list entries that exist on Tricount):**
+
+```
+led tricount remote <key>
+```
+
+Shows each remote entry with its integer ID so you know what to delete.
+
+**Rm (delete a remote entry):**
+
+```
+led tricount rm <key> 12345
+```
+
+Deletes one remote Tricount entry by integer ID (from `led tricount remote`). Does not touch the local LED ledger.
+
+Push/write support is inspired by [elrandar/tricount-api](https://github.com/elrandar/tricount-api).
 
 ### Status
 
