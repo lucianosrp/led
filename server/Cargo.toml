@@ -3,6 +3,7 @@ name = "led-server"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 description = "The server behind the led app: groups, sync, exchange rates and reading a Tricount."
 publish = false
 

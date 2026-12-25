@@ -37,7 +37,7 @@ How they compare, as of December 2026:
 | Several currencies | yes, by the day's rate or your bank's | yes |
 | The group's usual split is remembered | yes | [not at the moment](https://help.tricount.com/articles/what-happened-with-tricount-premium) |
 | Export | CSV | [no longer](https://help.tricount.com/articles/what-happened-with-tricount-premium) |
-| On your own server | yes | no |
+| Open source, on your own server | yes | no |
 | Photos of receipts | not yet | yes |
 | Totals by category | not yet | [yes](https://help.tricount.com/articles/tricount-spending-insights) |
 | Payment requests | no | yes |
@@ -84,3 +84,7 @@ node app/tests/screenshots.mjs              # the pictures above
 ```
 
 `core/src/money.rs` and `app/js/money.js` do the same sums, and are held to the same cases (`core/tests/split.json`).
+
+## Licence
+
+[MIT](LICENSE)

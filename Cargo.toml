@@ -6,6 +6,7 @@ resolver = "3"
 version = "0.4.2"
 edition = "2024"
 repository = "https://github.com/lucianosrp/led"
+license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1"
