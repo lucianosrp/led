@@ -3,12 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use led_core::day::now;
+use led_core::money::{Mode, Split, allocate, convert, digits};
+use led_core::tricount::{Book, Line};
 use rusqlite::{Transaction, params};
 
-use crate::money::{Mode, Split, allocate, convert};
-use crate::store::{Done, Entry, MAX_ENTRIES, Me, Refused, Store, add_member, bump, is_id, no, now, order, put, remember, seat};
-use crate::store::{NewMember, Op};
-use crate::tricount::{Book, Line};
+use crate::model::{Done, Entry, MAX_ENTRIES, NewMember, Op, Refused, is_id, line, no};
+use crate::store::{Me, Store, add_member, bump, currency_of, order, put, remember, seat};
 
 /// Someone looking at the group has it read again after this long.
 const EVERY: i64 = 3 * 3600;
@@ -28,7 +29,14 @@ impl Store {
         }
         self.have_rates(&book.currency, book);
         let members = book.people.iter().map(|(id, name)| NewMember { id: id.clone(), name: name.clone() }).collect();
-        let new = Op::NewGroup { group: group.into(), name: book.title.clone(), emoji: String::new(), currency: book.currency.clone(), me: mine.into(), members };
+        let new = Op::NewGroup {
+            group: group.into(),
+            name: book.title.clone(),
+            emoji: String::new(),
+            currency: book.currency.clone(),
+            me: mine.into(),
+            members,
+        };
         let mut db = self.db();
         let tx = db.transaction()?;
         self.apply_in(&tx, me, &new)?;
@@ -41,7 +49,7 @@ impl Store {
     /// Bring a group in line with its Tricount: only entries that are new,
     /// changed or gone there move here.
     pub fn mirror(&self, group: &str, book: &Book) -> Done<Changed> {
-        let currency: String = self.db().query_row("SELECT currency FROM groups WHERE id = ?1", [group], |r| r.get(0))?;
+        let currency = currency_of(&self.db(), group)?;
         self.have_rates(&currency, book);
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -73,7 +81,7 @@ impl Store {
         for (id, name) in book.people.iter().filter(|p| !there.contains(&p.0)) {
             add_member(tx, group, id, name)?;
         }
-        let to: String = tx.query_row("SELECT currency FROM groups WHERE id = ?1", [group], |r| r.get(0))?;
+        let to = currency_of(tx, group)?;
         let mut done = Changed::default();
         // one step for the whole read
         let mut rev = 0;
@@ -124,7 +132,7 @@ impl Store {
         Ok(Entry {
             id: l.id.clone(),
             kind: l.kind,
-            title: crate::store::line(&l.title, 120),
+            title: line(&l.title, 120),
             note: String::new(),
             amount: l.amount,
             currency: l.currency.clone(),
@@ -162,7 +170,8 @@ impl Store {
     pub fn tricount_of(&self, me: &Me, group: &str) -> Done<String> {
         let db = self.db();
         seat(&db, me.id, group)?;
-        db.query_row("SELECT key FROM tricounts WHERE grp = ?1", [group], |r| r.get(0)).or_else(|_| no("This group isn't connected to a Tricount"))
+        db.query_row("SELECT key FROM tricounts WHERE grp = ?1", [group], |r| r.get(0))
+            .or_else(|_| no("This group isn't connected to a Tricount"))
     }
 
     /// Note how a read went. The group's devices hear of it only when it
@@ -185,7 +194,7 @@ impl Store {
 
 /// How many `to` one `from` was.
 fn ratio(total: i64, amount: i64, to: &str, from: &str) -> f64 {
-    let unit = |c: &str| 10f64.powi(crate::money::digits(c) as i32);
+    let unit = |c: &str| 10f64.powi(digits(c) as i32);
     (total as f64 / unit(to)) / (amount as f64 / unit(from))
 }
 
@@ -216,12 +225,17 @@ fn split(l: &Line) -> Split {
 mod tests {
     use super::*;
     use crate::fx::Fx;
-    use crate::tricount::{book, tests::{entry, registry}};
+    use led_core::fixtures::{entry, registry};
+    use led_core::tricount::book;
     use rusqlite::Connection;
     use serde_json::{Value, json};
 
     fn store() -> (Store, Me) {
-        let fx = Fx::new(Connection::open_in_memory().unwrap(), Box::new(|_: &str| Ok([("EUR".into(), 1.0), ("GBP".into(), 0.8), ("HKD".into(), 8.0)].into()))).unwrap();
+        let fx = Fx::new(
+            Connection::open_in_memory().unwrap(),
+            Box::new(|_: &str| Ok([("EUR".into(), 1.0), ("GBP".into(), 0.8), ("HKD".into(), 8.0)].into())),
+        )
+        .unwrap();
         let s = Store::new(Connection::open_in_memory().unwrap(), fx).unwrap();
         let (key, _) = s.new_person("Ann").unwrap();
         let me = s.person(&key).unwrap();
@@ -235,14 +249,54 @@ mod tests {
     fn some() -> Vec<Value> {
         vec![
             // 33.33 split in two: Tricount gave Bo the odd cent
-            entry(1, "NORMAL", "Ann", ("-33.33", "GBP"), ("-33.33", "GBP"), &[("Ann", "-16.66", "-16.66", Some(1)), ("Bo", "-16.67", "-16.67", Some(1))], "a"),
+            entry(
+                1,
+                "NORMAL",
+                "Ann",
+                ("-33.33", "GBP"),
+                ("-33.33", "GBP"),
+                &[("Ann", "-16.66", "-16.66", Some(1)), ("Bo", "-16.67", "-16.67", Some(1))],
+                "a",
+            ),
             // paid in dollars, counted in pounds
-            entry(2, "NORMAL", "Bo", ("-10.01", "GBP"), ("-100.00", "HKD"), &[("Ann", "-5.00", "-50.00", Some(1)), ("Bo", "-5.01", "-50.00", Some(1))], "a"),
+            entry(
+                2,
+                "NORMAL",
+                "Bo",
+                ("-10.01", "GBP"),
+                ("-100.00", "HKD"),
+                &[("Ann", "-5.00", "-50.00", Some(1)), ("Bo", "-5.01", "-50.00", Some(1))],
+                "a",
+            ),
             // counted in euros although the Tricount is in pounds
             entry(3, "NORMAL", "Ann", ("-20.00", "EUR"), ("-20.00", "EUR"), &[("Bo", "-20.00", "-20.00", None)], "a"),
-            entry(4, "BALANCE", "Bo", ("3.00", "GBP"), ("3.00", "GBP"), &[("Ann", "3.00", "3.00", None), ("Bo", "0.00", "0.00", None)], "a"),
-            entry(5, "INCOME", "Ann", ("4.00", "GBP"), ("4.00", "GBP"), &[("Ann", "1.00", "1.00", Some(1)), ("Bo", "3.00", "3.00", Some(3))], "a"),
-            entry(6, "NORMAL", "Ann", ("-9.00", "GBP"), ("-90.01", "HKD"), &[("Ann", "-4.00", "-40.00", None), ("Bo", "-5.00", "-50.00", None)], "a"),
+            entry(
+                4,
+                "BALANCE",
+                "Bo",
+                ("3.00", "GBP"),
+                ("3.00", "GBP"),
+                &[("Ann", "3.00", "3.00", None), ("Bo", "0.00", "0.00", None)],
+                "a",
+            ),
+            entry(
+                5,
+                "INCOME",
+                "Ann",
+                ("4.00", "GBP"),
+                ("4.00", "GBP"),
+                &[("Ann", "1.00", "1.00", Some(1)), ("Bo", "3.00", "3.00", Some(3))],
+                "a",
+            ),
+            entry(
+                6,
+                "NORMAL",
+                "Ann",
+                ("-9.00", "GBP"),
+                ("-90.01", "HKD"),
+                &[("Ann", "-4.00", "-40.00", None), ("Bo", "-5.00", "-50.00", None)],
+                "a",
+            ),
         ]
     }
 
@@ -254,9 +308,15 @@ mod tests {
         let g = now_of(&s, &me);
         // +16.67 -5.00 +16.00 (20 euros) -3.00 (Bo paid it back) -3.00 +5.00
         assert_eq!(g["net"], json!({"m0000Ann": 2667, "m0000Bo": -2667}));
-        assert_eq!((g["name"].clone(), g["currency"].clone(), g["me"].clone(), g["tricount"]["why"].clone()), (json!("Flat"), json!("GBP"), json!("m0000Ann"), Value::Null));
+        assert_eq!(
+            (g["name"].clone(), g["currency"].clone(), g["me"].clone(), g["tricount"]["why"].clone()),
+            (json!("Flat"), json!("GBP"), json!("m0000Ann"), Value::Null)
+        );
         let e = |n: u32| g["entries"].as_array().unwrap().iter().find(|e| e["title"] == format!("Thing {n}")).unwrap().clone();
-        assert_eq!((e(2)["amount"].clone(), e(2)["currency"].clone(), e(2)["total"].clone(), e(2)["rate_src"].clone()), (json!(10_000), json!("HKD"), json!(1001), json!("manual")));
+        assert_eq!(
+            (e(2)["amount"].clone(), e(2)["currency"].clone(), e(2)["total"].clone(), e(2)["rate_src"].clone()),
+            (json!(10_000), json!("HKD"), json!(1001), json!("manual"))
+        );
         assert_eq!(convert(10_000, e(2)["rate"].as_f64().unwrap(), "HKD", "GBP"), 1001, "its rate gives the same total again");
         assert_eq!((e(3)["total"].clone(), e(3)["rate_src"].clone()), (json!(1600), json!("day")));
         assert_eq!(e(4)["split"]["of"], json!({"m0000Ann": 3.0 * 100.0}));

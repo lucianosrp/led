@@ -2,20 +2,35 @@
 //! with one paste, and stays up to date while some still use Tricount.
 //!
 //! Tricount has no public API: this asks the way its own app does, as other
-//! open exporters do (elrandar/tricount-api describes it). It only ever reads.
+//! open exporters do (MrNachoX/tricount-downloader; elrandar/tricount-api
+//! describes it, writing included). [`Tricount::read`] only ever reads.
 
 use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::day::{is_day, secs_of};
+use crate::is_ccy;
 use crate::money::digits;
-use crate::store::{Kind, is_ccy, is_day, secs_of};
+use crate::random::{base64, bytes, uuid};
 
 const HOME: &str = "https://api.tricount.bunq.com";
 /// Tricount turns away old versions of its app. LED_TRICOUNT_AGENT replaces this.
 const AGENT: &str = "com.bunq.tricount.android:RELEASE:14.10.1:500004160:ANDROID:13:C";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// someone paid for the group
+    Expense,
+    /// someone was paid for the group (a refund)
+    Income,
+    /// one person gave another money
+    Payment,
+}
 
 /// Gives a Tricount's JSON for its key. Tests give their own.
 pub trait Source: Send + Sync {
@@ -115,12 +130,16 @@ fn line(e: &Value) -> Option<Line> {
     }
     let (total, total_currency) = minor(&e["amount"])?;
     let (amount, currency) = minor(&e["amount_local"]).unwrap_or((total, total_currency.clone()));
-    let parts: Vec<Part> = e["allocations"].as_array()?.iter().filter_map(|a| {
-        let (total, _) = minor(&a["amount"])?;
-        let amount = minor(&a["amount_local"]).map_or(total, |x| x.0);
-        let shares = (a["type"] == "RATIO").then(|| a["share_ratio"].as_f64()).flatten();
-        (total != 0 || amount != 0).then_some(Part { who: person(&a["membership"])?.0, amount, total, shares })
-    }).collect();
+    let parts: Vec<Part> = e["allocations"]
+        .as_array()?
+        .iter()
+        .filter_map(|a| {
+            let (total, _) = minor(&a["amount"])?;
+            let amount = minor(&a["amount_local"]).map_or(total, |x| x.0);
+            let shares = (a["type"] == "RATIO").then(|| a["share_ratio"].as_f64()).flatten();
+            (total != 0 || amount != 0).then_some(Part { who: person(&a["membership"])?.0, amount, total, shares })
+        })
+        .collect();
     let day = |k: &str| e[k].as_str().and_then(|d| d.get(..10)).filter(|d| is_day(d)).map(str::to_string);
     (amount > 0 && total > 0 && !parts.is_empty()).then_some(Line {
         id: format!("t{}", e["uuid"].as_str()?.replace('-', "")),
@@ -157,7 +176,12 @@ pub fn book(v: &Value) -> Result<Book> {
         bail!("nobody is in this Tricount");
     }
     let currency = r["currency"].as_str().filter(|c| is_ccy(c)).context("the Tricount has no currency")?.to_string();
-    Ok(Book { title: r["title"].as_str().unwrap_or("Tricount").to_string(), currency, people, lines: entries.into_iter().filter_map(line).collect() })
+    Ok(Book {
+        title: r["title"].as_str().unwrap_or("Tricount").to_string(),
+        currency,
+        people,
+        lines: entries.into_iter().filter_map(line).collect(),
+    })
 }
 
 /// The real thing. Registers like a new phone once, then keeps that session.
@@ -174,42 +198,41 @@ struct Session {
     user: i64,
 }
 
-fn uuid() -> String {
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).expect("the system has no randomness");
-    (b[6], b[8]) = (b[6] & 0x0f | 0x40, b[8] & 0x3f | 0x80);
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    [&h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]].join("-")
-}
-
 /// Registering wants an RSA public key of one's own. Nothing is ever signed or
 /// encrypted with it, so it is just a number of the right size.
 fn public_key() -> String {
-    let mut n = [0u8; 256];
-    getrandom::fill(&mut n).expect("the system has no randomness");
+    let mut n = bytes::<256>();
     n[0] |= 0xc0;
     n[255] |= 1;
     let mut der = vec![0x30, 0x82, 0x01, 0x0a, 0x02, 0x82, 0x01, 0x01, 0x00];
     der.extend(n);
     der.extend([0x02, 0x03, 0x01, 0x00, 0x01]);
-    let body = crate::page::base64(&der);
+    let body = base64(&der);
     let lines: Vec<&str> = body.as_bytes().chunks(64).filter_map(|c| std::str::from_utf8(c).ok()).collect();
     format!("-----BEGIN RSA PUBLIC KEY-----\n{}\n-----END RSA PUBLIC KEY-----\n", lines.join("\n"))
 }
 
-impl Tricount {
-    pub fn new() -> Self {
+impl Default for Tricount {
+    fn default() -> Self {
         let http = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false).build().into();
         let agent = std::env::var("LED_TRICOUNT_AGENT").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| AGENT.into());
         Self { http, agent, session: Mutex::default() }
     }
+}
 
+impl Tricount {
     fn register(&self) -> Result<Session> {
         let app = uuid();
         let body = json!({"app_installation_uuid": app, "client_public_key": public_key(), "device_description": "Android"});
-        let mut r = self.http.post(format!("{HOME}/v1/session-registry-installation"))
-            .header("User-Agent", &self.agent).header("app-id", &app).header("X-Bunq-Client-Request-Id", uuid())
-            .header("Content-Type", "application/json").send(body.to_string()).context("asking Tricount")?;
+        let mut r = self
+            .http
+            .post(format!("{HOME}/v1/session-registry-installation"))
+            .header("User-Agent", &self.agent)
+            .header("app-id", &app)
+            .header("X-Bunq-Client-Request-Id", uuid())
+            .header("Content-Type", "application/json")
+            .send(body.to_string())
+            .context("asking Tricount")?;
         let (status, v) = (r.status().as_u16(), answer(&mut r)?);
         if status != 200 {
             bail!("Tricount said {status}: {}", why(&v));
@@ -222,11 +245,38 @@ impl Tricount {
         })
     }
 
-    fn ask(&self, s: &Session, key: &str) -> Result<(u16, Value)> {
-        let mut r = self.http.get(format!("{HOME}/v1/user/{}/registry?public_identifier_token={key}", s.user))
-            .header("User-Agent", &self.agent).header("app-id", &s.app).header("X-Bunq-Client-Request-Id", uuid())
-            .header("X-Bunq-Client-Authentication", &s.token).call().context("asking Tricount")?;
+    fn ask(&self, s: &Session, how: &str, path: &str, body: Option<&Value>) -> Result<(u16, Value)> {
+        let req = ureq::http::Request::builder()
+            .method(how)
+            .uri(format!("{HOME}/v1/user/{}/{path}", s.user))
+            .header("User-Agent", &self.agent)
+            .header("app-id", &s.app)
+            .header("X-Bunq-Client-Request-Id", uuid())
+            .header("X-Bunq-Client-Authentication", &s.token)
+            .header("Content-Type", "application/json");
+        let mut r = match body {
+            Some(b) => self.http.run(req.body(b.to_string())?),
+            None => self.http.run(req.body(())?),
+        }
+        .context("asking Tricount")?;
         Ok((r.status().as_u16(), answer(&mut r)?))
+    }
+
+    /// One request as this session; a session that ran out is renewed once.
+    pub fn call(&self, how: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let kept = self.session.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let fresh = kept.is_none();
+        let mut s = kept.map_or_else(|| self.register(), Ok)?;
+        let mut got = self.ask(&s, how, path, body)?;
+        if !fresh && matches!(got.0, 401 | 403) {
+            s = self.register()?;
+            got = self.ask(&s, how, path, body)?;
+        }
+        if !(200..300).contains(&got.0) {
+            bail!("Tricount said {}: {}", got.0, why(&got.1));
+        }
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+        Ok(got.1)
     }
 }
 
@@ -241,47 +291,14 @@ fn why(v: &Value) -> String {
 
 impl Source for Tricount {
     fn read(&self, key: &str) -> Result<Value> {
-        let kept = self.session.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let fresh = kept.is_none();
-        let mut s = kept.map_or_else(|| self.register(), Ok)?;
-        let mut got = self.ask(&s, key)?;
-        if !fresh && matches!(got.0, 401 | 403) {
-            s = self.register()?;
-            got = self.ask(&s, key)?;
-        }
-        if got.0 != 200 {
-            bail!("Tricount said {}: {}", got.0, why(&got.1));
-        }
-        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
-        Ok(got.1)
+        self.call("GET", &format!("registry?public_identifier_token={key}"), None)
     }
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
-
-    fn who(n: &str) -> Value {
-        json!({"RegistryMembershipNonUser": {"uuid": format!("0000-{n}"), "alias": {"display_name": n}}})
-    }
-
-    /// One entry the way Tricount writes it: (total, paid), and each one's part.
-    #[allow(clippy::too_many_arguments)]
-    pub fn entry(n: u32, kind: &str, by: &str, total: (&str, &str), paid: (&str, &str), parts: &[(&str, &str, &str, Option<u32>)], stamp: &str) -> Value {
-        let cash = |v: &str, c: &str| json!({"value": v, "currency": c});
-        json!({"RegistryEntry": {"uuid": format!("e-{n}"), "status": "ACTIVE", "created": "2026-03-02 10:00:00.000000", "updated": stamp,
-            "date": if n == 9 { "0000-04-16 00:00:00.000000" } else { "2026-03-01 09:00:00.000000" }, "description": format!("Thing {n}"), "type_transaction": kind,
-            "amount": cash(total.0, total.1), "amount_local": cash(paid.0, paid.1), "membership_owned": who(by),
-            "allocations": parts.iter().map(|(m, t, l, r)| {
-                let mut a = json!({"membership": who(m), "amount": cash(t, total.1), "amount_local": cash(l, paid.1), "type": if r.is_some() { "RATIO" } else { "AMOUNT" }});
-                if let Some(r) = r { a["share_ratio"] = json!(r); }
-                a
-            }).collect::<Vec<_>>()}})
-    }
-
-    pub fn registry(entries: Vec<Value>) -> Value {
-        json!({"Response": [{"Registry": {"title": "Flat", "currency": "GBP", "memberships": [who("Ann"), who("Bo")], "all_registry_entry": entries}}]})
-    }
+    use crate::fixtures::{entry, registry};
 
     #[test]
     fn links_and_amounts_are_read_as_written() {
@@ -297,13 +314,14 @@ pub mod tests {
         assert_eq!(m("0.29", "EUR"), Some(29));
         assert_eq!(m("1.005", "EUR"), Some(101));
         assert_eq!(m("x", "EUR"), None);
-        assert_eq!(uuid().len(), 36);
         assert!(public_key().lines().count() == 8, "{}", public_key());
     }
 
     #[test]
     fn a_wrong_date_counts_as_the_day_it_was_added() {
-        let b = book(&registry(vec![entry(9, "NORMAL", "Ann", ("-1.00", "GBP"), ("-1.00", "GBP"), &[("Bo", "-1.00", "-1.00", Some(1))], "a")])).unwrap();
+        let b =
+            book(&registry(vec![entry(9, "NORMAL", "Ann", ("-1.00", "GBP"), ("-1.00", "GBP"), &[("Bo", "-1.00", "-1.00", Some(1))], "a")]))
+                .unwrap();
         assert_eq!(b.lines[0].date, "2026-03-02");
         assert_eq!(b.people.len(), 2);
     }

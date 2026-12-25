@@ -1,6 +1,6 @@
 //! Money in whole minor units (cents, yen). No floating point is ever added up.
-//! `web/money.js` does the same sums for entries made offline: both are held to
-//! `tests/split.json`.
+//! The server's page does the same sums for entries made offline
+//! (`server/web/js/money.js`): both are held to `core/tests/split.json`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -11,8 +11,7 @@ pub const MAX_AMOUNT: i64 = 10_000_000_000_000;
 /// Decimals a currency has.
 pub fn digits(ccy: &str) -> u32 {
     match ccy {
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX" | "VND" | "VUV"
-        | "XAF" | "XOF" | "XPF" => 0,
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
         "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
         _ => 2,
     }
@@ -45,6 +44,43 @@ pub fn convert(amount: i64, rate: f64, from: &str, to: &str) -> i64 {
     let up = 10f64.powi(digits(to) as i32);
     let down = 10f64.powi(digits(from) as i32);
     (amount as f64 * rate * up / down).round() as i64
+}
+
+/// An amount as people write it: 1234.50, or 1800 for yen.
+pub fn text(minor: i64, ccy: &str) -> String {
+    let d = digits(ccy) as usize;
+    let unit = 10u64.pow(d as u32);
+    let (sign, v) = (if minor < 0 { "-" } else { "" }, minor.unsigned_abs());
+    if d == 0 { format!("{sign}{v}") } else { format!("{sign}{}.{:0d$}", v / unit, v % unit) }
+}
+
+/// The fewest sensible payments that bring everyone to zero: (from, to, amount).
+/// Equal debts first, then the largest with the largest.
+pub fn settle(net: &BTreeMap<String, i64>) -> Vec<(String, String, i64)> {
+    let mut get: Vec<(&String, i64)> = net.iter().filter(|x| *x.1 > 0).map(|(m, v)| (m, *v)).collect();
+    let mut owe: Vec<(&String, i64)> = net.iter().filter(|x| *x.1 < 0).map(|(m, v)| (m, -v)).collect();
+    let mut out = Vec::new();
+    let mut pay = |o: &mut (&String, i64), g: &mut (&String, i64)| {
+        let v = o.1.min(g.1);
+        if v > 0 {
+            out.push((o.0.clone(), g.0.clone(), v));
+        }
+        o.1 -= v;
+        g.1 -= v;
+    };
+    for o in &mut owe {
+        if let Some(g) = get.iter_mut().find(|g| g.1 == o.1) {
+            pay(o, g);
+        }
+    }
+    loop {
+        owe.sort_by_key(|x| std::cmp::Reverse(x.1));
+        get.sort_by_key(|x| std::cmp::Reverse(x.1));
+        match (owe.first_mut(), get.first_mut()) {
+            (Some(o), Some(g)) if o.1 > 0 && g.1 > 0 => pay(o, g),
+            _ => return out,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,12 +149,8 @@ mod tests {
             assert_eq!(allocate(c["total"].as_i64().unwrap(), &w), want, "{c}");
         }
         for c in cases["convert"].as_array().unwrap() {
-            let got = convert(
-                c["amount"].as_i64().unwrap(),
-                c["rate"].as_f64().unwrap(),
-                c["from"].as_str().unwrap(),
-                c["to"].as_str().unwrap(),
-            );
+            let got =
+                convert(c["amount"].as_i64().unwrap(), c["rate"].as_f64().unwrap(), c["from"].as_str().unwrap(), c["to"].as_str().unwrap());
             assert_eq!(got, c["is"].as_i64().unwrap(), "{c}");
         }
         for c in cases["split"].as_array().unwrap() {
@@ -128,6 +160,20 @@ mod tests {
             let got = s.parts(amount, c["total"].as_i64().unwrap_or(amount), &order).ok();
             let want: Option<Vec<(String, i64)>> = serde_json::from_value(c["parts"].clone()).unwrap();
             assert_eq!(got, want, "{c}");
+        }
+        for c in cases["settle"].as_array().unwrap() {
+            let net: BTreeMap<String, i64> = serde_json::from_value(c["net"].clone()).unwrap();
+            let want: Vec<(String, String, i64)> = serde_json::from_value(c["pay"].clone()).unwrap();
+            assert_eq!(settle(&net), want, "{c}");
+        }
+    }
+
+    #[test]
+    fn amounts_read_back() {
+        for (v, c, want) in
+            [(123_450, "GBP", "1234.50"), (-5, "EUR", "-0.05"), (1800, "JPY", "1800"), (1234, "KWD", "1.234"), (0, "USD", "0.00")]
+        {
+            assert_eq!(text(v, c), want);
         }
     }
 

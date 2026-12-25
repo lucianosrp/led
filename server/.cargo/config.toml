@@ -1,3 +1,0 @@
-# The parent folder asks for AVX-512 (for turso). SQLite here must run anywhere.
-[env]
-CFLAGS = ""

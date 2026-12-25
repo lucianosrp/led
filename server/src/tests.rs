@@ -1,7 +1,17 @@
-use super::*;
-use crate::fx::{Fx, Table};
+//! Groups from the first link to the last person leaving, through the store.
+
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use led_core::money::MAX_AMOUNT;
+use led_core::rates::Table;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+
+use crate::fx::Fx;
+use crate::model::{Op, Refused};
+use crate::store::{Me, Store};
 
 fn table() -> Table {
     [("EUR".into(), 1.0), ("HKD".into(), 8.0), ("JPY".into(), 160.0), ("USD".into(), 1.0)].into()
@@ -22,9 +32,12 @@ fn op(v: Value) -> Op {
 }
 
 fn trip(s: &Store, me: &Me) {
-    s.apply(me, &op(json!({"op": "new_group", "group": "trip", "name": " Trip\n", "currency": "HKD", "me": "aaaa",
-        "members": [{"id": "aaaa", "name": "Ann"}, {"id": "bbbb", "name": "Bo"}, {"id": "cccc", "name": "Cy"}]})))
-        .unwrap();
+    s.apply(
+        me,
+        &op(json!({"op": "new_group", "group": "trip", "name": " Trip\n", "currency": "HKD", "me": "aaaa",
+        "members": [{"id": "aaaa", "name": "Ann"}, {"id": "bbbb", "name": "Bo"}, {"id": "cccc", "name": "Cy"}]})),
+    )
+    .unwrap();
 }
 
 fn dinner(id: &str, amount: i64) -> Value {
@@ -58,8 +71,12 @@ fn balances_add_up_to_zero_whatever_happens() {
     assert_eq!(e["owed"], json!({"aaaa": 10_667, "bbbb": 5_333}));
 
     // Cy pays Ann back, and a refund comes in
-    s.apply(&me, &op(json!({"op": "put_entry", "group": "trip", "entry": {"id": "e003", "kind": "payment", "amount": 3333, "currency": "HKD",
-        "date": "2026-01-06", "by": "cccc", "split": {"mode": "equal", "of": {"aaaa": 1}}}}))).unwrap();
+    s.apply(
+        &me,
+        &op(json!({"op": "put_entry", "group": "trip", "entry": {"id": "e003", "kind": "payment", "amount": 3333, "currency": "HKD",
+        "date": "2026-01-06", "by": "cccc", "split": {"mode": "equal", "of": {"aaaa": 1}}}})),
+    )
+    .unwrap();
     let mut back = dinner("e004", 300);
     back["entry"]["kind"] = json!("income");
     s.apply(&me, &op(back)).unwrap();
@@ -106,7 +123,7 @@ fn joining_by_link() {
     trip(&s, &ann);
     let link = one(&s, &ann)["token"].as_str().unwrap().to_string();
     assert_eq!(link.len(), 22);
-    let peek = s.peek(&link).unwrap();
+    let peek = s.peek(&link).unwrap().unwrap();
     assert_eq!(peek["members"][0], json!({"id": "aaaa", "name": "Ann", "taken": true}));
     assert!(peek.get("entries").is_none());
 
@@ -124,7 +141,7 @@ fn joining_by_link() {
 
     // a new link shuts the old one, people inside stay
     s.apply(&ann, &op(json!({"op": "new_link", "group": "trip"}))).unwrap();
-    assert!(s.peek(&link).is_none() && s.join(&link, None, Some("cccc"), None).is_err());
+    assert!(s.peek(&link).unwrap().is_none() && s.join(&link, None, Some("cccc"), None).is_err());
     assert_eq!(one(&s, &bo)["id"], "trip");
 
     // removing Dee takes their seat too; Bo has a part in something, so stays
@@ -213,7 +230,9 @@ fn a_new_group_currency_reprices_everything() {
     let g = one(&s, &ann);
     assert_eq!(g["usual"], json!({"aaaa": 67.75, "bbbb": 32.25}));
     assert_eq!(g["net"], json!({"aaaa": 1066, "bbbb": -533, "cccc": -533}));
-    assert!(s.apply(&ann, &op(json!({"op": "put_group", "group": "trip", "name": "Trip", "currency": "JPY", "usual": {"zzzz": 1}}))).is_err());
+    assert!(
+        s.apply(&ann, &op(json!({"op": "put_group", "group": "trip", "name": "Trip", "currency": "JPY", "usual": {"zzzz": 1}}))).is_err()
+    );
 }
 
 #[test]
@@ -239,17 +258,15 @@ fn a_rate_that_was_missing_is_filled_in_later() {
     let mut yen = dinner("e001", 1_000);
     yen["entry"]["currency"] = json!("JPY");
     s.apply(&ann, &op(yen.clone())).unwrap();
-    assert_eq!((one(&s, &ann)["entries"][0]["rate_src"].clone(), one(&s, &ann)["entries"][0]["total"].clone()), (json!("near"), json!(5_000)));
+    assert_eq!(
+        (one(&s, &ann)["entries"][0]["rate_src"].clone(), one(&s, &ann)["entries"][0]["total"].clone()),
+        (json!("near"), json!(5_000))
+    );
     assert_eq!(s.settle_rates().unwrap(), 0);
     up.store(true, Ordering::SeqCst);
     assert_eq!(s.settle_rates().unwrap(), 1);
-    assert_eq!((one(&s, &ann)["entries"][0]["rate_src"].clone(), one(&s, &ann)["entries"][0]["total"].clone()), (json!("day"), json!(4_000)));
-}
-
-#[test]
-fn days() {
-    assert_eq!(day_of(0), "1970-01-01");
-    assert_eq!(day_of(1_798_156_800), "2026-12-25");
-    assert_eq!(day_of(951_782_400), "2000-02-29");
-    assert!(is_day("2026-12-25") && !is_day("2026-1-25") && !is_day("26-12-2025") && !is_day("2026-12-2é"));
+    assert_eq!(
+        (one(&s, &ann)["entries"][0]["rate_src"].clone(), one(&s, &ann)["entries"][0]["total"].clone()),
+        (json!("day"), json!(4_000))
+    );
 }

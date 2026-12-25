@@ -1,18 +1,22 @@
 //! led: shared expenses for friends. One small server with a web page that
 //! installs like an app. See README.md.
 
+mod api;
 mod fx;
 mod http;
 mod mirror;
-mod money;
+mod model;
+mod ops;
 mod page;
+mod read;
 mod store;
-mod tricount;
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
+use led_core::{rates::Frankfurter, tricount::Tricount};
 
 const USAGE: &str = "led-server serve  [--bind 127.0.0.1:8790] [--data DIR] [--proxy]
 led-server invite NAME [--url https://led.example] [--data DIR]   a personal link for someone new
@@ -54,12 +58,9 @@ fn run() -> Result<()> {
     }
     make_private(&data)?;
     let path = data.join("led.db");
-    let store = store::Store::new(store::open(&path)?, fx::Fx::new(store::open(&path)?, fx::frankfurter())?)?;
+    let store = store::Store::new(store::open(&path)?, fx::Fx::new(store::open(&path)?, Box::<Frankfurter>::default())?)?;
     match cmd.as_str() {
-        "serve" => {
-            let tricount = Box::new(tricount::Tricount::new());
-            http::serve(http::App { store, page: page::Page::new(), proxy, visits: Mutex::default(), looked: Mutex::default(), tricount }, &bind)
-        }
+        "serve" => http::serve(api::App::new(store, Box::<Tricount>::default(), proxy), &bind),
         "invite" => {
             let (key, _) = store.new_person(&word.context("say a name")?)?;
             println!("{}/u/{key}", url.trim_end_matches('/'));

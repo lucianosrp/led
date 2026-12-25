@@ -1,34 +1,13 @@
-//! Exchange rates by day, from Frankfurter (central banks, about 160
-//! currencies, no key). A day's table is kept for good; today's is refreshed a
-//! few times a day. Only a date ever leaves this server.
+//! Exchange rates by day, kept. A day's table is stored for good once the day
+//! is over; today's is refreshed a few times a day.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use led_core::day::{day_of, now, today};
+use led_core::rates::{Source, Table, cross};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
-
-use crate::store::{now, today};
-
-/// How many of each currency one euro buys.
-pub type Table = BTreeMap<String, f64>;
-
-/// Where rates come from. Tests give a function of the day.
-pub trait Source: Send + Sync {
-    fn day(&self, day: &str) -> Result<Table>;
-    /// Many days at once, for these currencies only.
-    fn span(&self, _from: &str, _to: &str, _ccys: &BTreeSet<String>) -> Result<BTreeMap<String, Table>> {
-        Ok(BTreeMap::new())
-    }
-}
-
-impl<F: Fn(&str) -> Result<Table> + Send + Sync> Source for F {
-    fn day(&self, day: &str) -> Result<Table> {
-        self(day)
-    }
-}
 
 const FRESH: i64 = 4 * 3600;
 /// More missing days than this are asked for in one go.
@@ -49,6 +28,11 @@ pub struct Rate {
     pub src: &'static str,
 }
 
+/// A request that failed while holding this must not take the rates down with it.
+fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Fx {
     pub fn new(db: Connection, source: Box<dyn Source>) -> Result<Self> {
         db.execute_batch("CREATE TABLE IF NOT EXISTS rates(day TEXT PRIMARY KEY, at INTEGER NOT NULL, doc TEXT NOT NULL);")?;
@@ -56,45 +40,43 @@ impl Fx {
     }
 
     fn stored(&self, day: &str) -> Option<(i64, Table)> {
-        let db = self.db.lock().unwrap();
-        let row: Option<(i64, String)> = db
-            .query_row("SELECT at, doc FROM rates WHERE day = ?1", [day], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()
-            .ok()?;
+        let row: Option<(i64, String)> =
+            hold(&self.db).query_row("SELECT at, doc FROM rates WHERE day = ?1", [day], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok()?;
         row.and_then(|(at, doc)| Some((at, serde_json::from_str(&doc).ok()?)))
+    }
+
+    /// Ask the source for a day and keep the answer.
+    fn fetch(&self, day: &str) -> Option<Table> {
+        match self.source.day(day) {
+            Ok(t) if !t.is_empty() => {
+                let doc = serde_json::to_string(&t).ok()?;
+                let _ = hold(&self.db).execute("INSERT OR REPLACE INTO rates(day, at, doc) VALUES (?1, ?2, ?3)", params![day, now(), doc]);
+                Some(t)
+            }
+            Ok(_) => None,
+            Err(e) => {
+                eprintln!("[rates] {day}: {e:#}");
+                None
+            }
+        }
     }
 
     /// The day's table, fetched if need be. None when it can't be had now.
     pub fn table(&self, day: &str) -> Option<Arc<Table>> {
         let today = today();
-        let day = if day > today.as_str() { today.as_str() } else { day };
-        if day != today
-            && let Some(t) = self.seen.lock().unwrap().get(day) {
-                return Some(t.clone());
-            }
-        let stored = self.stored(day);
-        // taken after the day was over, or not long ago
-        let good = stored.as_ref().is_some_and(|(at, _)| crate::store::day_of(*at).as_str() > day || now() - at < FRESH);
-        let table = if good {
-            stored.map(|s| s.1)
-        } else {
-            match self.source.day(day) {
-                Ok(t) if !t.is_empty() => {
-                    let doc = serde_json::to_string(&t).ok()?;
-                    let db = self.db.lock().unwrap();
-                    let _ = db.execute("INSERT OR REPLACE INTO rates(day, at, doc) VALUES (?1, ?2, ?3)", params![day, now(), doc]);
-                    Some(t)
-                }
-                Ok(_) => stored.map(|s| s.1),
-                Err(e) => {
-                    eprintln!("[rates] {day}: {e:#}");
-                    stored.map(|s| s.1)
-                }
-            }
-        }?;
+        let day = day.min(&today);
+        if let Some(t) = hold(&self.seen).get(day) {
+            return Some(t.clone());
+        }
+        let over = |at: i64| day_of(at).as_str() > day;
+        let (at, table) = match self.stored(day) {
+            Some((at, t)) if over(at) || now() - at < FRESH => (at, t),
+            old => self.fetch(day).map(|t| (now(), t)).or(old)?,
+        };
         let table = Arc::new(table);
-        if day != today {
-            let mut seen = self.seen.lock().unwrap();
+        // a day that is over doesn't change any more
+        if over(at) {
+            let mut seen = hold(&self.seen);
             if seen.len() > 400 {
                 seen.clear();
             }
@@ -111,7 +93,7 @@ impl Fx {
         if missing.len() > MANY {
             match self.source.span(missing[0], missing[missing.len() - 1], ccys) {
                 Ok(t) if !t.is_empty() => {
-                    *self.part.lock().unwrap() = t;
+                    *hold(&self.part) = t;
                     self.table(&today);
                     return;
                 }
@@ -126,8 +108,7 @@ impl Fx {
 
     /// The stored table closest to a day.
     fn nearest(&self, day: &str) -> Option<Table> {
-        let db = self.db.lock().unwrap();
-        let doc: Option<String> = db
+        let doc: Option<String> = hold(&self.db)
             .query_row("SELECT doc FROM rates ORDER BY abs(julianday(day) - julianday(?1)) LIMIT 1", [day], |r| r.get(0))
             .optional()
             .ok()?;
@@ -140,60 +121,20 @@ impl Fx {
         if from == to {
             return Some(Rate { rate: 1.0, src: "same" });
         }
-        let cross = |t: &Table| Some(t.get(to)? / t.get(from)?).filter(|r| r.is_finite() && *r > 0.0);
         // it is already tomorrow somewhere
         let today = today();
-        let day = if day > today.as_str() { today.as_str() } else { day };
-        if let Some(rate) = self.stored(day).and_then(|(_, t)| cross(&t)) {
-            return Some(Rate { rate, src: "day" });
+        let day = day.min(&today);
+        let own = self.stored(day).and_then(|(_, t)| cross(&t, from, to));
+        let own = own.or_else(|| hold(&self.part).get(day).and_then(|t| cross(t, from, to)));
+        match own {
+            Some(rate) => Some(Rate { rate, src: "day" }),
+            None => self.nearest(day).and_then(|t| cross(&t, from, to)).map(|rate| Rate { rate, src: "near" }),
         }
-        if let Some(rate) = self.part.lock().unwrap().get(day).and_then(cross) {
-            return Some(Rate { rate, src: "day" });
-        }
-        self.nearest(day).and_then(|t| cross(&t)).map(|rate| Rate { rate, src: "near" })
     }
 
     /// The latest table, for the page's previews.
     pub fn latest(&self) -> Option<Table> {
         self.table(&today()).map(|t| (*t).clone()).or_else(|| self.nearest(&today()))
-    }
-}
-
-/// Frankfurter: central banks' rates, no key.
-pub struct Frankfurter(ureq::Agent);
-
-pub fn frankfurter() -> Box<dyn Source> {
-    Box::new(Frankfurter(ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into()))
-}
-
-impl Frankfurter {
-    fn ask(&self, query: &str) -> Result<BTreeMap<String, Table>> {
-        #[derive(Deserialize)]
-        struct Row {
-            date: String,
-            quote: String,
-            rate: f64,
-        }
-        let url = format!("https://api.frankfurter.dev/v2/rates?base=EUR&{query}");
-        let text = self.0.get(&url).call().context("asking for rates")?.body_mut().with_config().limit(32 << 20).read_to_string()?;
-        let rows: Vec<Row> = serde_json::from_str(&text).context("reading rates")?;
-        let mut out: BTreeMap<String, Table> = BTreeMap::new();
-        for r in rows.into_iter().filter(|r| r.quote.len() == 3 && r.rate > 0.0) {
-            out.entry(r.date).or_insert_with(|| [("EUR".into(), 1.0)].into()).insert(r.quote, r.rate);
-        }
-        Ok(out)
-    }
-}
-
-impl Source for Frankfurter {
-    fn day(&self, day: &str) -> Result<Table> {
-        // each currency's own latest day may differ, so all of them count
-        Ok(self.ask(&format!("date={day}"))?.into_values().flatten().collect())
-    }
-
-    fn span(&self, from: &str, to: &str, ccys: &BTreeSet<String>) -> Result<BTreeMap<String, Table>> {
-        let quotes: Vec<&str> = ccys.iter().map(String::as_str).filter(|c| *c != "EUR").collect();
-        self.ask(&format!("from={from}&to={to}&quotes={}", quotes.join(",")))
     }
 }
 

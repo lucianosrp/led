@@ -1,23 +1,19 @@
-[package]
-name = "led"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+members = ["core", "cli", "server"]
+resolver = "3"
 
-[dependencies]
-clap = { version = "4", features = ["derive"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-turso = { version = "0.4", default-features = false }
-rand = "0.9"
-hex = "0.4"
+[workspace.package]
+edition = "2024"
+repository = "https://github.com/lucianosrp/led"
+
+[workspace.dependencies]
 anyhow = "1"
+led-core = { path = "core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-rsa = "0.9"
-uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
 strip = true
 lto = true
 codegen-units = 1
-opt-level = "z"
+opt-level = "s"

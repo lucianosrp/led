@@ -26,5 +26,12 @@
     { "amount": 1000, "order": ["a", "b"], "split": { "mode": "shares", "of": { "a": 0, "b": 0 } }, "parts": null },
     { "amount": 1000, "order": ["a", "b"], "split": { "mode": "equal", "of": {} }, "parts": null },
     { "amount": 1000, "order": ["a", "b"], "split": { "mode": "equal", "of": { "z": 1 } }, "parts": null }
+  ],
+  "settle": [
+    { "net": { "a": 0, "b": 0 }, "pay": [] },
+    { "net": { "a": 50, "b": -50 }, "pay": [["b", "a", 50]] },
+    { "net": { "a": 30, "b": 70, "c": -70, "d": -30 }, "pay": [["c", "b", 70], ["d", "a", 30]] },
+    { "net": { "a": 100, "b": -60, "c": -40 }, "pay": [["b", "a", 60], ["c", "a", 40]] },
+    { "net": { "a": -90, "b": 50, "c": 50, "d": -10 }, "pay": [["a", "b", 50], ["a", "c", 40], ["d", "c", 10]] }
   ]
 }

@@ -1,9 +1,14 @@
 //! The web page, built into the program: one HTML file with its style and
 //! script inside, so opening a link is a single small download.
+//!
+//! The script is written as modules, so each file says what it needs and can be
+//! tested alone. Here they become one: joined in this order, without their
+//! imports and exports.
 
 use std::io::Write;
 
 use flate2::{Compression, write::GzEncoder};
+use led_core::random::{base64, hex};
 use sha2::{Digest, Sha256};
 
 pub struct Page {
@@ -21,6 +26,27 @@ pub const ICONS: [(&str, &[u8]); 4] = [
     ("/icon-512.png", include_bytes!("../web/icon-512.png")),
     ("/icon-mask.png", include_bytes!("../web/icon-mask.png")),
 ];
+
+macro_rules! scripts {
+    ($($name:literal)*) => { [$(include_str!(concat!("../web/js/", $name, ".js"))),*] };
+}
+/// What runs at once in one file uses only the files before it.
+const SCRIPTS: [&str; 10] = scripts!("money" "state" "look" "sync" "sheet" "entry" "group" "me" "pages" "start");
+
+/// The modules as one script.
+fn join(files: &[&str]) -> String {
+    let mut out = String::new();
+    let mut importing = false;
+    for l in files.iter().flat_map(|f| f.lines()) {
+        importing |= l.starts_with("import ");
+        if !importing {
+            out.push_str(l.strip_prefix("export ").unwrap_or(l));
+            out.push('\n');
+        }
+        importing &= !l.ends_with(';');
+    }
+    out
+}
 
 /// Without indentation, blank lines and whole-line comments.
 fn squeeze(s: &str) -> String {
@@ -41,22 +67,10 @@ pub fn gzip(b: &[u8]) -> Vec<u8> {
     z.finish().unwrap_or_default()
 }
 
-pub fn base64(b: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in b.chunks(3) {
-        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            out.push(if i <= c.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    out
-}
-
 impl Page {
     pub fn new() -> Self {
         let css = squeeze(include_str!("../web/app.css"));
-        let js = squeeze(&[include_str!("../web/money.js"), include_str!("../web/app.js")].join("\n"));
+        let js = squeeze(&join(&SCRIPTS));
         let html = squeeze(include_str!("../web/index.html")).replace("/*css*/", &css).replace("/*js*/", &js);
         let hash = |s: &str| format!("'sha256-{}'", base64(&Sha256::digest(s.as_bytes())));
         let csp = format!(
@@ -65,7 +79,7 @@ impl Page {
             hash(&js),
             hash(&css)
         );
-        let etag: String = Sha256::digest(html.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let etag = hex(&Sha256::digest(html.as_bytes())[..8]);
         let sw = include_str!("../web/sw.js").replace("VERSION", &etag).into_bytes();
         Self { html_gz: gzip(html.as_bytes()), html: html.into_bytes(), sw, etag, csp }
     }
@@ -93,8 +107,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn modules_become_one_script() {
+        let all = join(&[
+            "import { a } from \"./a.js\";\nimport {\n  b,\n} from \"./b.js\";\nexport const c = 1;\n",
+            "export function d() {}\nd();\n",
+        ]);
+        assert_eq!(all, "const c = 1;\nfunction d() {}\nd();\n");
+        let js = join(&SCRIPTS);
+        assert!(!js.contains("\nimport ") && !js.contains("\nexport "));
+        // in one script nothing may be named twice
+        let named = |l: &str| {
+            let l = l.strip_prefix("async ").unwrap_or(l);
+            let rest = ["const ", "let ", "function "].iter().find_map(|k| l.strip_prefix(k))?;
+            Some(rest.split(|c: char| !c.is_alphanumeric() && !"_$".contains(c)).next()?.to_string())
+        };
+        let mut names: Vec<String> = js.lines().filter_map(named).filter(|n| !n.is_empty()).collect();
+        assert!(names.len() > 100, "{}", names.len());
+        names.sort();
+        let twice: Vec<&String> = names.windows(2).filter(|w| w[0] == w[1]).map(|w| &w[0]).collect();
+        assert!(twice.is_empty(), "{twice:?}");
+    }
+
+    #[test]
     fn one_small_page_with_everything_in_it() {
-        assert_eq!((base64(b"a"), base64(b"ab"), base64(b"abc")), ("YQ==".into(), "YWI=".into(), "YWJj".into()));
         let p = Page::new();
         let html = String::from_utf8(p.html.clone()).unwrap();
         assert!(!html.contains("/*css*/") && !html.contains("/*js*/"));

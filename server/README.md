@@ -16,20 +16,23 @@ Shared expenses for friends, like Tricount, on your own server. One small progra
 ## Run it
 
 ```
-cd server
-cargo run --release -- serve                 # http://127.0.0.1:8790, data in ./led-data
-cargo run --release -- invite Alice          # prints Alice's personal link
+cargo run --release -p led-server -- serve          # http://127.0.0.1:8790, data in ./led-data
+cargo run --release -p led-server -- invite Alice   # prints Alice's personal link
 ```
 
 The first person needs an `invite`. After that they make a group in the app and send its link; whoever joins gets a
 personal link of their own. Someone without a link sees nothing and can't make groups.
 
-In a container:
+In a container of 5 MB:
+
+```
+docker build -f server/Dockerfile -t led-server .   # from the top folder
+```
 
 ```yaml
 services:
   led:
-    image: led-server          # docker build -t led-server server/
+    image: led-server
     restart: unless-stopped
     init: true
     read_only: true
@@ -72,11 +75,24 @@ here. If Tricount turns the reader away (it does that to old versions of its app
 
 ## Working on it
 
-`src/money.rs` and `web/money.js` do the same sums, held to `tests/split.json`.
+| | |
+|---|---|
+| `src/model.rs` | what a device sends and gets, and the limits |
+| `src/store.rs`, `ops.rs`, `read.rs` | the database: tables, changing, reading |
+| `src/api.rs`, `http.rs` | the answers, and the plumbing under them |
+| `src/fx.rs`, `mirror.rs` | rates by day; groups that follow a Tricount |
+| `src/page.rs`, `web/` | the page: modules that become one file |
+
+The API is described at the top of `src/api.rs`. Splitting, days, rates and reading a Tricount are in `../core`, shared with
+the terminal tool. `core/src/money.rs` and `web/js/money.js` do the same sums, held to `core/tests/split.json`.
+
+From the top folder:
 
 ```
-cargo test
-node tests/money.test.mjs
-```
+cargo test --workspace
+node --test server/tests/money.test.mjs server/tests/sync.test.mjs
 
-The API is described at the top of `src/http.rs`, and what a device can ask for is `Op` in `src/store.rs`.
+# the page in a real Chrome, two people on three devices
+cargo build -p led-server && npm install --no-save playwright-core@1
+node --test server/tests/page.mjs
+```
