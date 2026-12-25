@@ -1,6 +1,6 @@
 [package]
 name = "led"
-version = "0.4.0"
+version.workspace = true
 edition.workspace = true
 repository.workspace = true
 description = "Shared expenses from the terminal."
@@ -8,7 +8,6 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 led-core.workspace = true
 serde.workspace = true

@@ -129,7 +129,9 @@ impl Ledger {
     }
 
     pub async fn add(&self, expenses: &[Expense]) -> Result<()> {
-        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let mut rows = self.db.query("SELECT datetime('now', 'localtime')", ()).await?;
+        let now: String = rows.next().await?.context("no time")?.get(0)?;
+        drop(rows);
         self.whole(async |db| {
             let mut q = db
                 .prepare("INSERT INTO expenses (payer, amount, currency, label, participants, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
