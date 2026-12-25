@@ -24,8 +24,8 @@ import {
   tone,
 } from "./look.js";
 import { doorPage, installHint, joinPage, meSheet } from "./me.js";
-import { convert, parts, settle } from "./money.js";
-import { effect, guess, here, list, name, nets, on, saved, ui, you } from "./state.js";
+import { parts, settle } from "./money.js";
+import { effect, here, list, name, nets, on, overall, saved, ui, you } from "./state.js";
 
 // a list and a group beside it
 const wide = matchMedia("(min-width: 1000px)");
@@ -76,29 +76,14 @@ function offlineNote() {
 
 const last = (g) => list(g).reduce((a, e) => Math.max(a, e.added_at), g.at || 0);
 
-// my balance over all groups, in the currency most of them use
-function overall(groups) {
-  const count = {};
-  for (const g of groups) count[g.currency] = (count[g.currency] || 0) + 1;
-  const currency = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
-  let sum = 0;
-  let isAbout = false;
-  for (const g of groups) {
-    const v = nets(g)[g.me] || 0;
-    if (v && g.currency !== currency) isAbout = true;
-    sum += convert(Math.abs(v), guess(g.currency, currency), g.currency, currency) * Math.sign(v);
-  }
-  return { sum, currency, isAbout };
-}
-
 function homePage(open) {
   const groups = Object.values(saved.groups).sort((a, b) => last(b) - last(a));
   const { sum, currency, isAbout } = overall(groups);
   const hero = h(
     "div.hero",
     {},
-    h("span", {}, sum > 0 ? "You get back" : sum < 0 ? "You owe" : "All settled"),
-    sum !== 0 && big(sum, currency),
+    h("span", {}, sum > 0 ? "You get back" : sum < 0 ? "You owe" : sum === 0 ? "All settled" : "Your groups"),
+    !!sum && big(sum, currency),
     isAbout && h("span", {}, "all groups, about, at today's rates"),
   );
   const one = (g) => {

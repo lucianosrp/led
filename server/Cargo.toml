@@ -3,7 +3,8 @@ name = "led-server"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-description = "Shared expenses for friends: one small server with a web page that installs like an app."
+license.workspace = true
+description = "The server behind the led app: groups, sync, exchange rates and reading a Tricount."
 publish = false
 
 [dependencies]

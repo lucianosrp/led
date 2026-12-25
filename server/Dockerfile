@@ -6,6 +6,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY core core
 COPY server server
+COPY app app
 # the terminal tool is in the same workspace, but nothing of it is needed here
 COPY cli/Cargo.toml cli/
 RUN mkdir cli/src && touch cli/src/main.rs

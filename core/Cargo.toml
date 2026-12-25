@@ -3,6 +3,7 @@ name = "led-core"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+license.workspace = true
 description = "What led's terminal tool and its server share: money, days, exchange rates and reading a Tricount."
 publish = false
 

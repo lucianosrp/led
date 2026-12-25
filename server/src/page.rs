@@ -21,14 +21,14 @@ pub struct Page {
 }
 
 pub const ICONS: [(&str, &[u8]); 4] = [
-    ("/icon-180.png", include_bytes!("../web/icon-180.png")),
-    ("/icon-192.png", include_bytes!("../web/icon-192.png")),
-    ("/icon-512.png", include_bytes!("../web/icon-512.png")),
-    ("/icon-mask.png", include_bytes!("../web/icon-mask.png")),
+    ("/icon-180.png", include_bytes!("../../app/icon-180.png")),
+    ("/icon-192.png", include_bytes!("../../app/icon-192.png")),
+    ("/icon-512.png", include_bytes!("../../app/icon-512.png")),
+    ("/icon-mask.png", include_bytes!("../../app/icon-mask.png")),
 ];
 
 macro_rules! scripts {
-    ($($name:literal)*) => { [$(include_str!(concat!("../web/js/", $name, ".js"))),*] };
+    ($($name:literal)*) => { [$(include_str!(concat!("../../app/js/", $name, ".js"))),*] };
 }
 /// What runs at once in one file uses only the files before it.
 const SCRIPTS: [&str; 10] = scripts!("money" "state" "look" "sync" "sheet" "entry" "group" "me" "pages" "start");
@@ -69,9 +69,9 @@ pub fn gzip(b: &[u8]) -> Vec<u8> {
 
 impl Page {
     pub fn new() -> Self {
-        let css = squeeze(include_str!("../web/app.css"));
+        let css = squeeze(include_str!("../../app/app.css"));
         let js = squeeze(&join(&SCRIPTS));
-        let html = squeeze(include_str!("../web/index.html")).replace("/*css*/", &css).replace("/*js*/", &js);
+        let html = squeeze(include_str!("../../app/index.html")).replace("/*css*/", &css).replace("/*js*/", &js);
         let hash = |s: &str| format!("'sha256-{}'", base64(&Sha256::digest(s.as_bytes())));
         let csp = format!(
             "default-src 'none'; script-src {}; style-src {}; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; \
@@ -80,7 +80,7 @@ impl Page {
             hash(&css)
         );
         let etag = hex(&Sha256::digest(html.as_bytes())[..8]);
-        let sw = include_str!("../web/sw.js").replace("VERSION", &etag).into_bytes();
+        let sw = include_str!("../../app/sw.js").replace("VERSION", &etag).into_bytes();
         Self { html_gz: gzip(html.as_bytes()), html: html.into_bytes(), sw, etag, csp }
     }
 }

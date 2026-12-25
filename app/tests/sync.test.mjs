@@ -7,14 +7,14 @@ globalThis.localStorage = { getItem: (k) => stored[k] ?? null, setItem: (k, v) =
 // hidden: nothing is asked again by itself
 globalThis.document = { hidden: true };
 
-const { nets, on, saved, ui } = await import("../web/js/state.js");
-const { change, sync } = await import("../web/js/sync.js");
+const { nets, on, overall, saved, ui } = await import("../js/state.js");
+const { change, rates, sync } = await import("../js/sync.js");
 
 // the server: what it was asked, and what it says next
 let asked = [];
 let answers = [];
 globalThis.fetch = async (path, { body }) => {
-  asked.push(JSON.parse(body));
+  asked.push(body && JSON.parse(body));
   const next = answers.shift() ?? {};
   if (next instanceof Error) throw next;
   const { status = 200, wait, ...v } = next;
@@ -139,4 +139,23 @@ test("someone who is gone already can be removed again", async () => {
   assert.equal(saved.queue.length, 3);
   await sync();
   assert.deepEqual([ui.offline, saved.queue.length], [false, 0]);
+});
+
+test("the total over all groups waits for the rates it needs, then shows", async () => {
+  const entries = (by) => ({ x: { ...known("x"), by } });
+  begin({
+    g: group({ entries: entries("a") }),
+    h: group({ id: "h", entries: entries("a") }),
+    i: group({ id: "i", currency: "EUR", entries: entries("b") }),
+  });
+  const groups = Object.values(saved.groups);
+  Object.assign(saved, { rates: null, ratesAt: 0 });
+  assert.equal(overall(groups).sum, null, "500 + 500 less an unknown amount isn't 1000");
+  const { draw } = on;
+  let sum;
+  on.draw = () => (sum = overall(groups).sum);
+  answers = [{ EUR: 1, HKD: 9 }];
+  await rates();
+  on.draw = draw;
+  assert.equal(sum, 1000 - 4500);
 });

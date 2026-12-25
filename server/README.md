@@ -1,17 +1,6 @@
-# led-server
+# The led server
 
-Shared expenses for friends, like Tricount, on your own server. One small program with the web page inside it.
-
-- **No accounts.** Open the group's link, tap your name, done.
-- **Light.** The whole app is one page of about 20 KB. It opens at once, works offline, and sends what you added when
-  you are back online. On a phone it installs to the home screen.
-- **Any currency.** Each expense keeps its own currency and that day's rate (about 160 currencies, from
-  [Frankfurter](https://frankfurter.dev)). Or type what your bank really charged.
-- **Exact.** Money is counted in whole cents, and every expense adds up to its total.
-- **Any split.** Equally, by shares (67.75 and 32.25 is fine), by amount, or the group's usual split.
-- **Settle up** in the fewest payments. Export to CSV.
-- **Comes from Tricount.** Paste a Tricount's share link and all of it is here, to the cent. It is read again every few
-  hours, so nobody has to switch on the same day.
+It keeps the groups and serves [the app](../README.md), which is built into it. One program, one SQLite file.
 
 ## Run it
 
@@ -73,7 +62,7 @@ While the group stays connected, an entry added, changed or deleted in Tricount 
 here. If Tricount turns the reader away (it does that to old versions of its app), the group says since when, and
 `LED_TRICOUNT_AGENT` sets the User-Agent of a newer one. "Stop reading it" in the group's settings ends the connection.
 
-## Working on it
+## Its parts
 
 | | |
 |---|---|
@@ -81,18 +70,6 @@ here. If Tricount turns the reader away (it does that to old versions of its app
 | `src/store.rs`, `ops.rs`, `read.rs` | the database: tables, changing, reading |
 | `src/api.rs`, `http.rs` | the answers, and the plumbing under them |
 | `src/fx.rs`, `mirror.rs` | rates by day; groups that follow a Tricount |
-| `src/page.rs`, `web/` | the page: modules that become one file |
+| `src/page.rs` | makes one file of the app's modules in `../app` |
 
-The API is described at the top of `src/api.rs`. Splitting, days, rates and reading a Tricount are in `../core`, shared with
-the terminal tool. `core/src/money.rs` and `web/js/money.js` do the same sums, held to `core/tests/split.json`.
-
-From the top folder:
-
-```
-cargo test --workspace
-node --test server/tests/money.test.mjs server/tests/sync.test.mjs
-
-# the page in a real Chrome, two people on three devices
-cargo build -p led-server && npm install --no-save playwright-core@1
-node --test server/tests/page.mjs
-```
+The API is described at the top of `src/api.rs`. How to test is in [the main README](../README.md#working-on-it).

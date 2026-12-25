@@ -1,6 +1,6 @@
 //! Money in whole minor units (cents, yen). No floating point is ever added up.
 //! The server's page does the same sums for entries made offline
-//! (`server/web/js/money.js`): both are held to `core/tests/split.json`.
+//! (`app/js/money.js`): both are held to `core/tests/split.json`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
