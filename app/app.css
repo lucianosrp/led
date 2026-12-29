@@ -425,6 +425,31 @@ dialog::backdrop {
   font-size: 19px;
   font-weight: 650;
 }
+/* the list over it is as tall as it gets, so that the search stays where it is */
+.over {
+  height: 100dvh;
+}
+.over .sh {
+  padding: 8px 8px 8px 14px;
+}
+.over .sh input {
+  background: var(--soft);
+  border-radius: 13px;
+  padding: 0 14px;
+  min-height: 44px;
+}
+.over form > div:last-child {
+  padding: 4px 14px calc(var(--bottom) + 16px);
+}
+.over h2:first-child {
+  padding-top: 4px;
+}
+.over .row {
+  min-height: 50px;
+}
+.over .row .t {
+  width: 42px;
+}
 .sb > * {
   min-width: 0;
 }
@@ -473,6 +498,12 @@ dialog::backdrop {
   min-height: 52px;
   text-align: right;
 }
+.field button.r {
+  min-height: 44px;
+  padding: 0 2px;
+  border-radius: 8px;
+  outline-offset: 0;
+}
 .field.left input {
   text-align: left;
 }
@@ -491,7 +522,6 @@ dialog::backdrop {
   font-variant-numeric: tabular-nums;
 }
 .ccy {
-  position: relative;
   background: var(--soft);
   border-radius: 12px;
   padding: 9px 12px;
@@ -499,15 +529,6 @@ dialog::backdrop {
   flex: none;
   display: inline-flex;
   gap: 6px;
-}
-.ccy select {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-}
-.ccy:focus-within {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
 }
 .money input.long {
   font-size: 32px;
@@ -820,6 +841,9 @@ ol {
     margin: auto;
     border-radius: 24px;
     max-height: calc(100dvh - 48px);
+  }
+  .over {
+    height: 640px;
   }
   .page {
     padding-left: 24px;

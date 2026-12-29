@@ -1,4 +1,4 @@
-// Finding expenses. They are all on this device, so there is an answer with every key.
+// Finding expenses, and currencies. They are all on this device, so there is an answer with every key.
 
 import { EVERY, plain, title } from "./look.js";
 
@@ -47,4 +47,37 @@ export function finder(g, query) {
       (isDay && e.date.startsWith(w));
   });
   return tests.length ? (e) => tests.every((has) => has(e)) : null;
+}
+
+// ---- currencies -----------------------------------------------------------------
+
+// A code starts with its country, except the euro's. And nobody says yuan.
+const EURO = "EU AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK".split(" ");
+const ALSO = { CNY: "RMB renminbi" };
+
+// These codes with their names in the reader's language, and the words that find
+// them: those of the name and the country, here and in English.
+export function currencies(codes) {
+  const namer = (type) => (language) => {
+    try {
+      return new Intl.DisplayNames(language, { type });
+    } catch {
+      // the codes alone, then
+    }
+  };
+  const [money, country] = ["currency", "region"].map((type) => [undefined, "en"].map(namer(type)));
+  return codes.map((code) => {
+    const places = code === "EUR" ? EURO : [code.slice(0, 2)];
+    const all = [...money.map((n) => n?.of(code)), ...country.flatMap((n) => places.map((c) => n?.of(c)))];
+    return { code, name: all[0] || code, says: words([code, ALSO[code], ...all].join(" ")) };
+  });
+}
+
+// The ones that have every word of the query, or the start of it. A code that
+// starts like it comes first; the rest stay in their order.
+export function findCurrencies(all, query) {
+  const asked = words(query);
+  const isCode = (c) => c.code.toLowerCase().startsWith(asked.join(""));
+  const found = all.filter((c) => asked.every((w) => c.says.some((x) => x.startsWith(w))));
+  return found.sort((a, b) => isCode(b) - isCode(a));
 }
