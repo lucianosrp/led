@@ -21,6 +21,15 @@ async function until(what, page, check) {
     await page.waitForTimeout(150);
   }
 }
+async function currency(page, typed) {
+  await page
+    .locator("#sheet")
+    .getByRole("button", { name: /^Currency: / })
+    .click();
+  await page.keyboard.type(typed);
+  await page.keyboard.press("Enter");
+  await page.locator(".over").waitFor({ state: "detached" });
+}
 const allSent = (page) => until("everything is sent", page, (g) => Object.values(g.entries).every((e) => !e.wait));
 async function add(page, amount, title, more) {
   await tap(page, "Add expense");
@@ -51,7 +60,7 @@ step("a group, with names that are only ever text", async () => {
   await submit(ann);
   assert.equal(await ann.locator("dialog .why").innerText(), "Give the group a name");
   await ann.getByLabel("Group name").fill("<img src=x onerror=alert(1)>");
-  await ann.locator("dialog select").selectOption("HKD");
+  await currency(ann, "hong kong");
   await ann.getByLabel("Another person").first().fill("<b>Bo</b>");
   await submit(ann);
   await says(ann, "No expenses yet");
@@ -138,9 +147,39 @@ step("other splits, and what isn't one", async () => {
   );
 });
 
+step("the list of currencies has a search, and leaves the form as it was", async () => {
+  const code = () => ann.locator("#sheet .ccy").innerText();
+  const list = ann.locator(".over");
+  const rows = () => list.locator(".row").allInnerTexts();
+  await tap(ann, "Add expense");
+  await ann.getByLabel("Amount", { exact: true }).fill("12");
+  await ann.getByLabel("Title").fill("Tram");
+  assert.match(await code(), /^HKD/);
+  await ann.locator("#sheet .ccy").click();
+  assert.equal(await ann.evaluate(() => document.activeElement.ariaLabel), "Find a currency", "ready to type");
+  assert.match((await rows())[0], /^HKD\s+Hong Kong Dollar\s+✓$/, "the one it is now comes first");
+  await ann.keyboard.type("zzz");
+  assert.deepEqual(await rows(), []);
+  await list.getByText("No currency like that.").waitFor();
+  await ann.keyboard.press("Enter");
+  assert.equal(await list.count(), 1, "there is nothing to take");
+  await ann.goBack();
+  await list.waitFor({ state: "detached" });
+  assert.match(await code(), /^HKD/);
+  await ann.locator("#sheet .ccy").click();
+  await list.getByLabel("Find a currency").fill("yen");
+  await list.getByRole("button", { name: /^JPY/ }).click();
+  await list.waitFor({ state: "detached" });
+  assert.match(await code(), /^JPY/);
+  assert.equal(await ann.getByLabel("Amount", { exact: true }).inputValue(), "12");
+  assert.equal(await ann.getByLabel("Title").inputValue(), "Tram");
+  await ann.keyboard.press("Escape");
+  await isShut(ann);
+});
+
 step("what the bank charged counts, to the cent", async () => {
   await add(ann, "10000", "Sake", async () => {
-    await ann.locator("dialog .ccy select").selectOption("JPY");
+    await currency(ann, "japan");
     await ann.locator("#charged").fill("512.34");
   });
   await allSent(ann);
@@ -175,7 +214,7 @@ step("the rent comes back by itself", async () => {
 });
 
 step("the search answers with every key, and back leaves it", async () => {
-  const inDollars = () => ann.locator("dialog .ccy select").selectOption("HKD");
+  const inDollars = () => currency(ann, "hkd");
   for (let i = 0; i < 8; i++) await add(ann, String(40 + i), "Café No " + i, inDollars);
   await tap(ann, "Search");
   assert.equal(await ann.evaluate(() => document.activeElement.id), "find", "ready to type");

@@ -8,7 +8,7 @@ tap their name, and that's it: no account, no app store, no ads.
   <img src="app/screenshots/light.webp" alt="Five screens of led on a phone: all groups, the expenses of a trip to Japan, adding an expense in yen, who pays whom to settle up, and what a flat spent each month">
 </picture>
 
-- **Any currency.** An expense in yen stays in yen and counts at that day's rate. Or type what your bank really charged.
+- **Any currency.** Find it by its name or country. An expense in yen stays in yen and counts at that day's rate. Or type what your bank really charged.
 - **Any split.** Equally, by shares, by amount, or the group's usual split: 60/40 on the rent, without typing it each time.
 - **Settle up** in the fewest payments.
 - **See what it costs.** A chart of what the group spent each month, or each day of a trip, with your part of it. Tap a month

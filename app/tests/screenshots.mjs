@@ -95,7 +95,10 @@ async function shots(colorScheme) {
   await page.getByText("Sushi dinner").waitFor();
   await shot();
   await tap("Add expense");
-  await page.locator("dialog .ccy select").selectOption("JPY");
+  await page.locator("#sheet .ccy").click();
+  await page.keyboard.type("yen");
+  await page.keyboard.press("Enter");
+  await page.locator(".over").waitFor({ state: "detached" });
   await page.getByLabel("Amount", { exact: true }).fill("8,400");
   await page.getByLabel("Title").fill("Karaoke");
   await page.getByLabel("Title").blur();
